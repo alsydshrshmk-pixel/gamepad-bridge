@@ -21,66 +21,81 @@ struct ControllerCanvasView: View {
                         .allowsHitTesting(false)
                 }
 
-                // Render controls in their clamped positions
+                // Render controls in their clamped positions.
+                // IMPORTANT: hit-testing modifiers (contentShape + gestures) MUST be applied
+                // BEFORE `.position(center)` because `.position` expands the layout frame to
+                // fill the entire parent ZStack.
                 ForEach(layoutStore.items) { item in
                     let center = item.clampedCenter(in: size)
-                    let view = ControlVisualView(
-                        item: item,
-                        state: isEditing ? ControllerState() : controllerState,
-                        usePlayStationLabels: usePlayStationLabels,
-                        isEditing: isEditing,
-                        isSelected: isEditing && selectedControl == item.controlID
-                    )
-                    .position(center)
+                    let isSelected = isEditing && selectedControl == item.controlID
+                    let hitWidth = max(48, item.controlID.baseSize.width * item.scale + 16)
+                    let hitHeight = max(44, item.controlID.baseSize.height * item.scale + 16)
 
                     if isEditing {
-                        view
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                selectedControl = item.controlID
-                                HapticEngine.shared.selection()
-                            }
-                            .gesture(
-                                DragGesture(minimumDistance: 0)
-                                    .onChanged { value in
-                                        selectedControl = item.controlID
-                                        let start = dragStartCenter[item.controlID] ?? center
-                                        if dragStartCenter[item.controlID] == nil {
-                                            dragStartCenter[item.controlID] = center
-                                        }
-                                        var relX = Double((start.x + value.translation.width) / max(1, size.width))
-                                        var relY = Double((start.y + value.translation.height) / max(1, size.height))
-                                        if layoutStore.snapToGrid {
-                                            relX = (relX / 0.02).rounded() * 0.02
-                                            relY = (relY / 0.02).rounded() * 0.02
-                                        }
-                                        layoutStore.updateItem(item.controlID) { copy in
-                                            copy.relativeX = relX
-                                            copy.relativeY = relY
-                                        }
+                        ControlVisualView(
+                            item: item,
+                            state: ControllerState(),
+                            usePlayStationLabels: usePlayStationLabels,
+                            isEditing: true,
+                            isSelected: isSelected
+                        )
+                        .frame(width: hitWidth, height: hitHeight)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            selectedControl = item.controlID
+                            HapticEngine.shared.selection()
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 2, coordinateSpace: .named("canvas"))
+                                .onChanged { value in
+                                    selectedControl = item.controlID
+                                    let start = dragStartCenter[item.controlID] ?? center
+                                    if dragStartCenter[item.controlID] == nil {
+                                        dragStartCenter[item.controlID] = center
                                     }
-                                    .onEnded { _ in
-                                        dragStartCenter.removeValue(forKey: item.controlID)
+                                    var relX = Double((start.x + value.translation.width) / max(1, size.width))
+                                    var relY = Double((start.y + value.translation.height) / max(1, size.height))
+                                    if layoutStore.snapToGrid {
+                                        relX = (relX / 0.02).rounded() * 0.02
+                                        relY = (relY / 0.02).rounded() * 0.02
                                     }
-                            )
-                            .simultaneousGesture(
-                                MagnificationGesture()
-                                    .onChanged { mag in
-                                        selectedControl = item.controlID
-                                        let baseScale = pinchStartScale[item.controlID] ?? item.scale
-                                        if pinchStartScale[item.controlID] == nil {
-                                            pinchStartScale[item.controlID] = item.scale
-                                        }
-                                        layoutStore.updateItem(item.controlID) { copy in
-                                            copy.scale = baseScale * Double(mag)
-                                        }
+                                    layoutStore.updateItem(item.controlID) { copy in
+                                        copy.relativeX = relX
+                                        copy.relativeY = relY
                                     }
-                                    .onEnded { _ in
-                                        pinchStartScale.removeValue(forKey: item.controlID)
+                                }
+                                .onEnded { _ in
+                                    dragStartCenter.removeValue(forKey: item.controlID)
+                                }
+                        )
+                        .simultaneousGesture(
+                            MagnificationGesture()
+                                .onChanged { mag in
+                                    selectedControl = item.controlID
+                                    let baseScale = pinchStartScale[item.controlID] ?? item.scale
+                                    if pinchStartScale[item.controlID] == nil {
+                                        pinchStartScale[item.controlID] = item.scale
                                     }
-                            )
+                                    layoutStore.updateItem(item.controlID) { copy in
+                                        copy.scale = baseScale * Double(mag)
+                                    }
+                                }
+                                .onEnded { _ in
+                                    pinchStartScale.removeValue(forKey: item.controlID)
+                                }
+                        )
+                        .position(center)
+                        .zIndex(isSelected ? 10 : 1)
                     } else {
-                        view.allowsHitTesting(false)
+                        ControlVisualView(
+                            item: item,
+                            state: controllerState,
+                            usePlayStationLabels: usePlayStationLabels,
+                            isEditing: false,
+                            isSelected: false
+                        )
+                        .position(center)
+                        .allowsHitTesting(false)
                     }
                 }
 
@@ -95,6 +110,7 @@ struct ControllerCanvasView: View {
                     .frame(width: size.width, height: size.height)
                 }
             }
+            .coordinateSpace(name: "canvas")
             .frame(width: size.width, height: size.height)
             .clipped()
         }
