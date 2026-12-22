@@ -6,6 +6,9 @@ target-version = "py311"
 select = ["E", "F", "I", "W", "UP", "B"]
 ignore = []
 
+[tool.ruff.lint.per-file-ignores]
+"pc-server/web_gamepad.py" = ["E501"]
+
 [tool.pytest.ini_options]
 testpaths = ["protocol", "tools"]
 python_files = ["*test*.py"]

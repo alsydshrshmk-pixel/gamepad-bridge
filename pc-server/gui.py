@@ -19,6 +19,7 @@ from ble_transport import BLEUnavailableError, run_ble_blocking
 from gamepad_bridge import ViGEmUnavailableError, create_gamepad_sink
 from server import PacketProcessor, UDPGamepadServer
 from usb_bridge_helper import NetworkSummary, detect_network_summary
+from web_gamepad import DEFAULT_WEB_PORT, WebGamepadServer, resource_path
 
 from protocol import DEFAULT_UDP_PORT, ButtonFlag, TransportMode
 
@@ -99,27 +100,29 @@ def _check_firewall_rule(port: int) -> bool | None:
         return None
 
 
-def _add_firewall_rule_elevated(port: int) -> tuple[bool, str]:
-    """Request UAC elevation on Windows to add an inbound UDP allow rule."""
+def _add_firewall_rule_elevated(port: int, web_port: int = DEFAULT_WEB_PORT) -> tuple[bool, str]:
+    """Request UAC elevation on Windows to add inbound UDP + Web TCP allow rules."""
     if sys.platform != "win32":
         return False, "Firewall helper is only available on Windows."
     rule_name = f"{FIREWALL_RULE_NAME} {port}"
-    netsh_args = (
-        f'advfirewall firewall add rule name=\\"{rule_name}\\" '
-        f"dir=in action=allow protocol=UDP localport={port} profile=any"
+    web_rule_name = f"GamepadBridge Web {web_port}"
+    ps_cmd = (
+        f'Start-Process netsh -ArgumentList \'advfirewall firewall add rule name="{rule_name}" '
+        f"dir=in action=allow protocol=UDP localport={port} profile=any' -Verb RunAs -Wait; "
+        f'Start-Process netsh -ArgumentList \'advfirewall firewall add rule name="{web_rule_name}" '
+        f"dir=in action=allow protocol=TCP localport={web_port} profile=any' -Verb RunAs -Wait"
     )
-    ps_cmd = f"Start-Process netsh -ArgumentList '{netsh_args}' -Verb RunAs -Wait"
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         res = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_cmd],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=45,
             creationflags=flags,
         )
         if res.returncode == 0:
-            return True, f"Opened UDP port {port} in Windows Firewall (all profiles)."
+            return True, f"Opened UDP {port} and Web TCP {web_port} in Windows Firewall."
         return False, res.stderr.strip() or "Firewall rule cancelled or failed."
     except Exception as exc:
         return False, f"Could not add firewall rule: {exc}"
@@ -146,9 +149,11 @@ class GamepadServerGUI:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Gamepad Bridge — PC Server")
-        self.root.geometry("620x700")
-        self.root.minsize(560, 620)
+        self.root.geometry("640x740")
+        self.root.minsize(580, 650)
         self.root.configure(bg=BG_ROOT)
+        self._header_logo: tk.PhotoImage | None = None
+        self._apply_window_icon()
 
         self._log_queue: queue.Queue[str] = queue.Queue()
         self._log_handler = _QueueLogHandler(self._log_queue)
@@ -159,6 +164,7 @@ class GamepadServerGUI:
         cfg = _load_config()
         self._transport_var = tk.StringVar(value=str(cfg.get("transport", "wifi")))
         self._port_var = tk.StringVar(value=str(cfg.get("port", DEFAULT_UDP_PORT)))
+        self._web_port_var = tk.StringVar(value=str(cfg.get("web_port", DEFAULT_WEB_PORT)))
         self._deadzone_var = tk.DoubleVar(value=float(cfg.get("deadzone", 0.08)))
         self._dry_run_var = tk.BooleanVar(value=bool(cfg.get("dry_run", False)))
 
@@ -250,15 +256,17 @@ class GamepadServerGUI:
         container = tk.Frame(self.root, bg=BG_ROOT, padx=16, pady=12)
         container.pack(fill=tk.BOTH, expand=True)
 
-        # Header
+        # Header with glowing gamepad logo
         header = tk.Frame(container, bg=BG_ROOT)
         header.pack(fill=tk.X, pady=(0, 10))
+        if self._header_logo is not None:
+            tk.Label(header, image=self._header_logo, bg=BG_ROOT).pack(side=tk.LEFT, padx=(0, 10))
         title_box = tk.Frame(header, bg=BG_ROOT)
         title_box.pack(side=tk.LEFT)
         ttk.Label(title_box, text="Gamepad Bridge", style="Title.TLabel").pack(anchor=tk.W)
         tk.Label(
             title_box,
-            text="Virtual Xbox 360 Server • Wi-Fi Auto-Find / USB / Bluetooth",
+            text="Virtual Xbox 360 • Wi-Fi / USB / Bluetooth / iPad Web",
             bg=BG_ROOT,
             fg=FG_MUTED,
             font=("Segoe UI", 8),
@@ -279,9 +287,9 @@ class GamepadServerGUI:
         net_card = self._card(container)
         top_net = tk.Frame(net_card, bg=BG_CARD)
         top_net.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(top_net, text="CONNECTION INFO (FOR IPHONE)", style="CardTitle.TLabel").pack(
-            side=tk.LEFT
-        )
+        ttk.Label(
+            top_net, text="CONNECTION INFO (FOR IPHONE & IPAD)", style="CardTitle.TLabel"
+        ).pack(side=tk.LEFT)
         self._small_btn(top_net, "Refresh IPs", self._refresh_network_info).pack(side=tk.RIGHT)
 
         # Wi-Fi row
@@ -308,6 +316,33 @@ class GamepadServerGUI:
         )
         self._wifi_ip_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._small_btn(wifi_row, "Copy", lambda: self._copy_ip("lan")).pack(
+            side=tk.LEFT, padx=(6, 0)
+        )
+
+        # iPad Web URL row
+        web_row = tk.Frame(net_card, bg=BG_CARD)
+        web_row.pack(fill=tk.X, pady=(0, 5))
+        tk.Label(
+            web_row,
+            text="iPad Web URL:",
+            bg=BG_CARD,
+            fg=FG_MUTED,
+            width=12,
+            anchor=tk.W,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side=tk.LEFT)
+        self._web_url_label = tk.Label(
+            web_row,
+            text="...",
+            bg=BG_INPUT,
+            fg=ACCENT_GREEN,
+            font=("Consolas", 10, "bold"),
+            padx=9,
+            pady=4,
+            anchor=tk.W,
+        )
+        self._web_url_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._small_btn(web_row, "Copy", lambda: self._copy_ip("web")).pack(
             side=tk.LEFT, padx=(6, 0)
         )
 
@@ -394,9 +429,10 @@ class GamepadServerGUI:
         radio_row = tk.Frame(cfg_card, bg=BG_CARD)
         radio_row.pack(fill=tk.X, pady=(0, 7))
         for text, val in (
-            ("Wi-Fi / USB (UDP)", "wifi"),
+            ("Wi-Fi / USB", "wifi"),
             ("USB Focused", "usb"),
             ("Bluetooth (BLE)", "ble"),
+            ("Web Gamepad (iPad)", "web"),
         ):
             ttk.Radiobutton(
                 radio_row,
@@ -404,7 +440,7 @@ class GamepadServerGUI:
                 value=val,
                 variable=self._transport_var,
                 style="Card.TRadiobutton",
-            ).pack(side=tk.LEFT, padx=(0, 14))
+            ).pack(side=tk.LEFT, padx=(0, 12))
 
         opts_row = tk.Frame(cfg_card, bg=BG_CARD)
         opts_row.pack(fill=tk.X)
@@ -528,6 +564,22 @@ class GamepadServerGUI:
 
         self._append_log("Ready. Click 'Start Server', then tap 'Auto-Find PC' on your iPhone.")
 
+    def _apply_window_icon(self) -> None:
+        ico_path = resource_path("gamepad.ico")
+        if ico_path.exists() and sys.platform == "win32":
+            try:
+                self.root.iconbitmap(default=str(ico_path))
+            except Exception:
+                pass
+        png_path = resource_path("web_icon.png")
+        if png_path.exists():
+            try:
+                full = tk.PhotoImage(file=str(png_path))
+                self.root.iconphoto(True, full)
+                self._header_logo = full.subsample(4, 4)
+            except Exception:
+                pass
+
     def _current_port(self) -> int | None:
         try:
             port = int(self._port_var.get().strip())
@@ -537,16 +589,28 @@ class GamepadServerGUI:
             pass
         return None
 
+    def _current_web_port(self) -> int:
+        try:
+            port = int(self._web_port_var.get().strip())
+            if 1 <= port <= 65535:
+                return port
+        except ValueError:
+            pass
+        return DEFAULT_WEB_PORT
+
     def _refresh_network_info(self) -> None:
         self._net_summary = detect_network_summary()
         port = self._current_port() or DEFAULT_UDP_PORT
+        web_port = self._current_web_port()
         lan = self._net_summary.primary_lan_ip
         usb = self._net_summary.primary_usb_ip
 
         if lan:
             self._wifi_ip_label.config(text=f"{lan} : {port}", fg=ACCENT_CYAN)
+            self._web_url_label.config(text=f"http://{lan}:{web_port}", fg=ACCENT_GREEN)
         else:
             self._wifi_ip_label.config(text="No LAN IP detected", fg=ACCENT_AMBER)
+            self._web_url_label.config(text=f"http://127.0.0.1:{web_port}", fg=ACCENT_AMBER)
 
         if usb:
             self._usb_ip_label.config(text=f"{usb} : {port}  (Detected!)", fg=ACCENT_GREEN)
@@ -561,13 +625,19 @@ class GamepadServerGUI:
         )
 
     def _copy_ip(self, kind: str) -> None:
-        ip = self._net_summary.primary_usb_ip if kind == "usb" else self._net_summary.primary_lan_ip
-        if not ip:
-            self._append_log(f"[WARN] No {kind.upper()} IP detected to copy.")
+        if kind == "web":
+            lan = self._net_summary.primary_lan_ip or "127.0.0.1"
+            value = f"http://{lan}:{self._current_web_port()}"
+        elif kind == "usb":
+            value = self._net_summary.primary_usb_ip or ""
+        else:
+            value = self._net_summary.primary_lan_ip or ""
+        if not value:
+            self._append_log(f"[WARN] No {kind.upper()} address detected to copy.")
             return
         self.root.clipboard_clear()
-        self.root.clipboard_append(ip)
-        self._append_log(f"Copied {kind.upper()} IP: {ip}")
+        self.root.clipboard_append(value)
+        self._append_log(f"Copied {kind.upper()}: {value}")
 
     def _refresh_vigem_async(self) -> None:
         self._vigem_label.config(text="● ViGEmBus: Checking...", fg=ACCENT_AMBER)
@@ -610,10 +680,13 @@ class GamepadServerGUI:
         if port is None:
             self._append_log("[ERROR] Enter a valid port (1..65535) first.")
             return
-        self._append_log(f"Requesting Windows permission to open UDP port {port}...")
+        web_port = self._current_web_port()
+        self._append_log(
+            f"Requesting Windows permission to open UDP {port} & Web TCP {web_port}..."
+        )
 
         def _work() -> None:
-            ok, msg = _add_firewall_rule_elevated(port)
+            ok, msg = _add_firewall_rule_elevated(port, web_port=web_port)
             self.root.after(0, lambda: self._append_log(f"[{'OK' if ok else 'WARN'}] {msg}"))
             self.root.after(0, self._refresh_firewall_async)
 
@@ -627,6 +700,7 @@ class GamepadServerGUI:
             {
                 "transport": self._transport_var.get(),
                 "port": self._port_var.get().strip(),
+                "web_port": self._web_port_var.get().strip(),
                 "deadzone": round(float(self._deadzone_var.get()), 2),
                 "dry_run": bool(self._dry_run_var.get()),
             }
@@ -639,7 +713,9 @@ class GamepadServerGUI:
             self._start_server()
 
     def _start_server(self) -> None:
-        port = self._current_port()
+        raw_mode = self._transport_var.get()
+        is_web = raw_mode == "web"
+        port = self._current_web_port() if is_web else self._current_port()
         if port is None:
             self._append_log("[ERROR] Port must be a number between 1 and 65535.")
             return
@@ -647,7 +723,6 @@ class GamepadServerGUI:
         self._persist_settings()
         self._refresh_network_info()
 
-        mode = TransportMode.from_name(self._transport_var.get())
         dry_run = self._dry_run_var.get()
 
         try:
@@ -667,19 +742,34 @@ class GamepadServerGUI:
         self._toggle_btn.config(
             text="■  Stop Server", bg=ACCENT_RED, fg="#FFFFFF", activebackground="#DF4756"
         )
-        self._set_status(f"Listening ({mode.cli_name.upper()})", ACCENT_AMBER)
+        badge = "WEB" if is_web else raw_mode.upper()
+        self._set_status(f"Listening ({badge})", ACCENT_AMBER)
 
         self._worker = threading.Thread(
             target=self._run_worker,
-            args=(sink, mode, port),
+            args=(sink, raw_mode, port),
             daemon=True,
         )
         self._worker.start()
 
-    def _run_worker(self, sink: object, mode: TransportMode, port: int) -> None:
+    def _run_worker(self, sink: object, raw_mode: str, port: int) -> None:
         udp_server: UDPGamepadServer | None = None
         error_msg: str | None = None
         try:
+            if raw_mode == "web":
+                processor = PacketProcessor(sink=sink, timeout_seconds=2.5)  # type: ignore[arg-type]
+                self._active_processor = processor
+                lan = self._net_summary.primary_lan_ip or "127.0.0.1"
+                logging.getLogger("GUI").info(
+                    "Open Safari on your iPad 4 at: http://%s:%d (then Add to Home Screen!)",
+                    lan,
+                    port,
+                )
+                web_srv = WebGamepadServer(processor=processor, host="0.0.0.0", port=port)
+                web_srv.serve_until_stopped(self._stop_event)
+                return
+
+            mode = TransportMode.from_name(raw_mode)
             if mode == TransportMode.BLUETOOTH:
                 processor = PacketProcessor(sink=sink, timeout_seconds=1.5)  # type: ignore[arg-type]
                 self._active_processor = processor
@@ -709,7 +799,9 @@ class GamepadServerGUI:
                 udp_server.poll_once(wait_timeout=0.05)
         except OSError as exc:
             error_msg = f"Port {port} error: {exc}"
-            logging.getLogger("GUI").error("Could not bind UDP port %d: %s", port, exc)
+            if "10013" in str(exc):
+                error_msg += " (Try changing Port to 45678!)"
+            logging.getLogger("GUI").error("Could not bind port %d: %s", port, exc)
         except Exception as exc:
             import traceback
 

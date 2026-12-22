@@ -115,3 +115,41 @@ def test_udp_auto_discovery_reply() -> None:
             assert server.processor.stats.discoveries == 1
     finally:
         server.stop()
+
+
+def test_web_gamepad_http_and_state() -> None:
+    import threading
+    import urllib.request
+
+    from server import PacketProcessor
+    from web_gamepad import WebGamepadServer
+
+    sink = DryRunGamepadSink(deadzone=0.08, log_changes=False)
+    proc = PacketProcessor(sink=sink, timeout_seconds=1.5)
+    srv = WebGamepadServer(processor=proc, host="127.0.0.1", port=0)
+    srv.start()
+    assert srv._sock is not None
+    port = int(srv._sock.getsockname()[1])
+    stop_evt = threading.Event()
+    srv.stop()
+
+    srv = WebGamepadServer(processor=proc, host="127.0.0.1", port=port)
+    thread = threading.Thread(target=srv.serve_until_stopped, args=(stop_evt,), daemon=True)
+    thread.start()
+    try:
+        html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2).read().decode("utf-8")
+        assert "Gamepad Bridge" in html and "apple-touch-icon" in html
+        icon = urllib.request.urlopen(f"http://127.0.0.1:{port}/icon.png", timeout=2).read()
+        assert icon[:8] == b"\x89PNG\r\n\x1a\n"
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/state",
+            data=b'{"type":"state","seq":5,"buttons":4096,"lt":0,"rt":255,"lx":0,"ly":0,"rx":0,"ry":0}',
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        resp = urllib.request.urlopen(req, timeout=2).read()
+        assert b'"ok":true' in resp
+        assert proc.stats.accepted >= 1
+    finally:
+        stop_evt.set()
+        thread.join(timeout=2.0)

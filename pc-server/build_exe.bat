@@ -12,6 +12,9 @@ if errorlevel 1 (
 
 pyinstaller --onefile --noconsole --clean --noconfirm ^
     --name GamepadServer ^
+    --icon=gamepad.ico ^
+    --add-data="gamepad.ico;." ^
+    --add-data="web_icon.png;." ^
     --paths "." ^
     --paths ".." ^
     --hidden-import=protocol ^
@@ -20,6 +23,7 @@ pyinstaller --onefile --noconsole --clean --noconfirm ^
     --hidden-import=server ^
     --hidden-import=ble_transport ^
     --hidden-import=usb_bridge_helper ^
+    --hidden-import=web_gamepad ^
     --hidden-import=gui ^
     --collect-all=vgamepad ^
     --collect-all=bleak ^
