@@ -25,8 +25,11 @@ pyinstaller --onefile --noconsole --clean --noconfirm ^
     --hidden-import=usb_bridge_helper ^
     --hidden-import=web_gamepad ^
     --hidden-import=gui ^
+    --hidden-import=PIL ^
+    --hidden-import=PIL.Image ^
     --collect-all=vgamepad ^
     --collect-all=bleak ^
+    --collect-all=pystray ^
     main.py
 
 if errorlevel 1 (

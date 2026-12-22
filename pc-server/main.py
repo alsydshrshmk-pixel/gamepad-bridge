@@ -111,11 +111,11 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
     raw_argv = sys.argv[1:] if argv is None else argv
-    if not raw_argv:
+    if not raw_argv or raw_argv == ["--minimized"]:
         try:
             from gui import launch_gui
 
-            return launch_gui()
+            return launch_gui(start_minimized="--minimized" in raw_argv)
         except Exception as exc:
             logging.basicConfig(
                 level=logging.INFO,

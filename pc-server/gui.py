@@ -37,6 +37,53 @@ ACCENT_RED = "#FF5C6C"
 
 VIGEMBUS_URL = "https://github.com/nefarius/ViGEmBus/releases/latest"
 FIREWALL_RULE_NAME = "GamepadBridge UDP"
+STARTUP_REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+STARTUP_APP_NAME = "GamepadBridge"
+
+
+def _get_startup_command() -> str:
+    """Return the command line to launch GamepadBridge minimized on Windows login."""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" --minimized'
+    script = Path(__file__).resolve().parent / "main.py"
+    return f'"{sys.executable}" "{script}" --minimized'
+
+
+def _is_startup_enabled() -> bool:
+    """Return True if GamepadBridge is registered in HKCU Run."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg  # type: ignore[import-not-found]
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_REG_KEY, 0, winreg.KEY_READ) as key:
+            winreg.QueryValueEx(key, STARTUP_APP_NAME)
+            return True
+    except OSError:
+        return False
+
+
+def _set_startup_enabled(enabled: bool) -> tuple[bool, str]:
+    """Enable or disable automatic launch at Windows login (no admin required)."""
+    if sys.platform != "win32":
+        return False, "Start with Windows is only available on Windows."
+    try:
+        import winreg  # type: ignore[import-not-found]
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, STARTUP_REG_KEY, 0, winreg.KEY_SET_VALUE
+        ) as key:
+            if enabled:
+                winreg.SetValueEx(key, STARTUP_APP_NAME, 0, winreg.REG_SZ, _get_startup_command())
+            else:
+                try:
+                    winreg.DeleteValue(key, STARTUP_APP_NAME)
+                except FileNotFoundError:
+                    pass
+        msg = "Enabled Start with Windows." if enabled else "Disabled Start with Windows."
+        return True, msg
+    except OSError as exc:
+        return False, f"Could not update startup setting: {exc}"
 
 
 def _config_path() -> Path:
@@ -146,11 +193,11 @@ class _QueueLogHandler(logging.Handler):
 class GamepadServerGUI:
     """Self-contained Tkinter GUI with smart IP detection, firewall fix, BLE stop, and live HUD."""
 
-    def __init__(self, root: tk.Tk) -> None:
+    def __init__(self, root: tk.Tk, start_minimized: bool = False) -> None:
         self.root = root
         self.root.title("Gamepad Bridge — PC Server")
-        self.root.geometry("640x740")
-        self.root.minsize(580, 650)
+        self.root.geometry("640x770")
+        self.root.minsize(580, 680)
         self.root.configure(bg=BG_ROOT)
         self._header_logo: tk.PhotoImage | None = None
         self._apply_window_icon()
@@ -167,6 +214,13 @@ class GamepadServerGUI:
         self._web_port_var = tk.StringVar(value=str(cfg.get("web_port", DEFAULT_WEB_PORT)))
         self._deadzone_var = tk.DoubleVar(value=float(cfg.get("deadzone", 0.08)))
         self._dry_run_var = tk.BooleanVar(value=bool(cfg.get("dry_run", False)))
+        self._run_in_bg_var = tk.BooleanVar(value=bool(cfg.get("run_in_background", True)))
+        startup_default = (
+            _is_startup_enabled()
+            if sys.platform == "win32"
+            else bool(cfg.get("start_with_windows", False))
+        )
+        self._start_with_win_var = tk.BooleanVar(value=startup_default)
 
         self._running = False
         self._worker: threading.Thread | None = None
@@ -174,15 +228,21 @@ class GamepadServerGUI:
         self._stop_event = threading.Event()
         self._net_summary: NetworkSummary = detect_network_summary()
         self._btn_badges: dict[str, tk.Label] = {}
+        self._tray_icon: object | None = None
+        self._is_quitting = False
 
         self._configure_styles()
         self._build_ui()
         self._refresh_network_info()
         self._refresh_vigem_async()
         self._refresh_firewall_async()
+        self._init_tray_icon()
         self._poll_ui()
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        if start_minimized and self._run_in_bg_var.get() and self._tray_icon is not None:
+            self.root.after(100, self._hide_to_tray)
 
     def _configure_styles(self) -> None:
         style = ttk.Style(self.root)
@@ -481,6 +541,24 @@ class GamepadServerGUI:
             opts_row, text="Dry-Run", variable=self._dry_run_var, style="Card.TCheckbutton"
         ).pack(side=tk.LEFT)
 
+        # Background / System Tray & Windows Startup options
+        bg_row = tk.Frame(cfg_card, bg=BG_CARD)
+        bg_row.pack(fill=tk.X, pady=(6, 0))
+        ttk.Checkbutton(
+            bg_row,
+            text="Run in background (System Tray)",
+            variable=self._run_in_bg_var,
+            command=self._persist_settings,
+            style="Card.TCheckbutton",
+        ).pack(side=tk.LEFT, padx=(0, 18))
+        ttk.Checkbutton(
+            bg_row,
+            text="Start with Windows",
+            variable=self._start_with_win_var,
+            command=self._on_toggle_startup,
+            style="Card.TCheckbutton",
+        ).pack(side=tk.LEFT)
+
         # Big Start / Stop Button
         self._toggle_btn = tk.Button(
             container,
@@ -703,8 +781,18 @@ class GamepadServerGUI:
                 "web_port": self._web_port_var.get().strip(),
                 "deadzone": round(float(self._deadzone_var.get()), 2),
                 "dry_run": bool(self._dry_run_var.get()),
+                "run_in_background": bool(self._run_in_bg_var.get()),
+                "start_with_windows": bool(self._start_with_win_var.get()),
             }
         )
+
+    def _on_toggle_startup(self) -> None:
+        desired = bool(self._start_with_win_var.get())
+        ok, msg = _set_startup_enabled(desired)
+        if not ok and sys.platform == "win32":
+            self._start_with_win_var.set(not desired)
+        self._append_log(f"[{'OK' if ok else 'WARN'}] {msg}")
+        self._persist_settings()
 
     def _toggle_server(self) -> None:
         if self._running:
@@ -905,19 +993,81 @@ class GamepadServerGUI:
             self._update_monitor()
         self.root.after(100, self._poll_ui)
 
-    def _on_close(self) -> None:
+    def _init_tray_icon(self) -> None:
+        try:
+            import pystray  # type: ignore[import-not-found]
+            from PIL import Image  # type: ignore[import-not-found]
+        except ImportError:
+            self._tray_icon = None
+            return
+
+        icon_path = resource_path("gamepad.ico")
+        if not icon_path.exists():
+            icon_path = resource_path("web_icon.png")
+        try:
+            if icon_path.exists():
+                image = Image.open(icon_path)
+            else:
+                image = Image.new("RGBA", (64, 64), (51, 214, 250, 255))
+        except Exception:
+            image = Image.new("RGBA", (64, 64), (51, 214, 250, 255))
+
+        def _show(_icon: object, _item: object) -> None:
+            self.root.after(0, self._show_from_tray)
+
+        def _toggle(_icon: object, _item: object) -> None:
+            self.root.after(0, self._toggle_server)
+
+        def _quit(_icon: object, _item: object) -> None:
+            self.root.after(0, self._quit_app)
+
+        menu = pystray.Menu(
+            pystray.MenuItem("Show Gamepad Bridge", _show, default=True),
+            pystray.MenuItem("Start / Stop Server", _toggle),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Exit", _quit),
+        )
+        tray = pystray.Icon("GamepadBridge", image, "Gamepad Bridge", menu)
+        self._tray_icon = tray
+        threading.Thread(target=tray.run, daemon=True).start()
+
+    def _hide_to_tray(self) -> None:
+        self.root.withdraw()
+        self._append_log("Minimized to system tray (Show hidden icons).")
+
+    def _show_from_tray(self) -> None:
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+
+    def _quit_app(self) -> None:
+        if self._is_quitting:
+            return
+        self._is_quitting = True
         self._persist_settings()
         self._stop_event.set()
         if self._worker is not None and self._worker.is_alive():
             self._worker.join(timeout=1.0)
+        if self._tray_icon is not None:
+            try:
+                self._tray_icon.stop()  # type: ignore[attr-defined]
+            except Exception:
+                pass
+            self._tray_icon = None
         logging.getLogger().removeHandler(self._log_handler)
         self.root.destroy()
 
+    def _on_close(self) -> None:
+        if self._run_in_bg_var.get() and self._tray_icon is not None:
+            self._hide_to_tray()
+            return
+        self._quit_app()
 
-def launch_gui() -> int:
+
+def launch_gui(start_minimized: bool = False) -> int:
     """Create and run the Tkinter GUI main loop."""
     root = tk.Tk()
-    GamepadServerGUI(root)
+    GamepadServerGUI(root, start_minimized=start_minimized)
     root.mainloop()
     return 0
 

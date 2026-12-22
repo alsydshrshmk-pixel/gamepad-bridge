@@ -6,6 +6,10 @@ vgamepad>=0.1.0; sys_platform == "win32"
 # Optional BLE GATT client transport (requires Bluetooth LE adapter + WinRT on Windows 10/11)
 bleak>=0.22.0
 
+# System tray icon (Show hidden icons on Windows)
+pystray>=0.19.5
+pillow>=10.0.0
+
 # Packaging to standalone Windows executable
 pyinstaller>=6.6.0
 
