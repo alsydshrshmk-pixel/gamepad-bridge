@@ -14,7 +14,7 @@ enum TransportConnectionState: Equatable {
         case .connecting: return "Connecting"
         case .advertising: return "Advertising"
         case .connected: return "Connected"
-        case .error: return "Error"
+        case .error: return "No Reply"
         }
     }
 
@@ -37,17 +37,17 @@ protocol GamepadTransport: AnyObject {
 }
 
 /// Coordinates active transport lifecycle with single-flight reconnect guard,
-/// RTT ping loop, clean teardown, and guaranteed neutral state reset on exit/switch.
+/// RTT ping loop, clean teardown, Auto-Find PC discovery, and guaranteed neutral resets.
 final class TransportManager: ObservableObject {
     @Published private(set) var connectionState: TransportConnectionState = .disconnected
     @Published private(set) var rttMs: Double?
     @Published private(set) var lastError: String?
     @Published private(set) var activeMode: TransportMode = .wifiUDP
-    @Published var discoveredHosts: [String] = []
-    @Published var isScanningMDNS: Bool = false
+    @Published var discoveredServers: [DiscoveredServer] = []
+    @Published var isScanning: Bool = false
 
     private var activeTransport: GamepadTransport?
-    private var mdnsBrowser: MDNSDiscoveryHelper?
+    private var lanScanner: LANDiscoveryHelper?
     private var sequence: UInt32 = 0
     private var isReconnecting = false
     private var pingTimer: Timer?
@@ -80,7 +80,9 @@ final class TransportManager: ObservableObject {
         let transport: GamepadTransport
         switch mode {
         case .wifiUDP:
-            let host = settings.useBroadcastDiscovery ? "255.255.255.255" : settings.wifiHostIP.trimmingCharacters(in: .whitespacesAndNewlines)
+            let host = settings.useBroadcastDiscovery
+                ? "255.255.255.255"
+                : settings.wifiHostIP.trimmingCharacters(in: .whitespacesAndNewlines)
             transport = UDPTransport(
                 mode: .wifiUDP,
                 host: host.isEmpty ? "192.168.1.100" : host,
@@ -113,7 +115,6 @@ final class TransportManager: ObservableObject {
         transport.onRTTUpdate = { [weak self] ms in
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                // Light exponential smoothing keeps HUD readable without hiding spikes.
                 if let prev = self.rttMs {
                     self.rttMs = prev * 0.6 + ms * 0.4
                 } else {
@@ -126,8 +127,7 @@ final class TransportManager: ObservableObject {
         transport.connect()
         startPingLoop(useJSON: settings.jsonDebugEnabled)
 
-        // Release single-flight guard once the new transport setup has started.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             self?.isReconnecting = false
         }
     }
@@ -139,6 +139,7 @@ final class TransportManager: ObservableObject {
 
     func disconnect(sendNeutral: Bool = true) {
         isReconnecting = false
+        stopAutoDiscovery()
         teardownInternal(sendNeutral: sendNeutral)
         DispatchQueue.main.async {
             self.connectionState = .disconnected
@@ -169,27 +170,24 @@ final class TransportManager: ObservableObject {
         }
     }
 
-    func startMDNSDiscovery() {
-        stopMDNSDiscovery()
-        discoveredHosts = []
-        isScanningMDNS = true
-        let helper = MDNSDiscoveryHelper()
-        helper.onHostsUpdated = { [weak self] hosts in
-            DispatchQueue.main.async {
-                self?.discoveredHosts = hosts
-            }
-        }
-        mdnsBrowser = helper
-        helper.start()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
-            self?.stopMDNSDiscovery()
+    func autoFindPC(port: UInt16, usbOnly: Bool = false) {
+        stopAutoDiscovery()
+        discoveredServers = []
+        isScanning = true
+        let scanner = LANDiscoveryHelper()
+        lanScanner = scanner
+        scanner.discover(port: port, usbOnly: usbOnly, timeoutSeconds: 2.2) { [weak self] found in
+            guard let self = self else { return }
+            self.discoveredServers = found
+            self.isScanning = false
+            self.lanScanner = nil
         }
     }
 
-    func stopMDNSDiscovery() {
-        mdnsBrowser?.stop()
-        mdnsBrowser = nil
-        isScanningMDNS = false
+    func stopAutoDiscovery() {
+        lanScanner?.cancel()
+        lanScanner = nil
+        isScanning = false
     }
 
     private func startPingLoop(useJSON: Bool) {

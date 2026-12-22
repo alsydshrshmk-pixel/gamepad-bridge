@@ -95,3 +95,23 @@ def test_latency_stats_calculation() -> None:
     assert stats["p50_ms"] == 3.0
     assert stats["p95_ms"] > 4.5
     assert stats["jitter_ms"] >= 0.0
+
+
+def test_udp_auto_discovery_reply() -> None:
+    import json
+
+    sink = DryRunGamepadSink(deadzone=0.08, log_changes=False)
+    server = UDPGamepadServer(sink=sink, host="127.0.0.1", port=0, timeout_seconds=0.5)
+    server.start()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+            client.settimeout(1.0)
+            client.sendto(b"GP_DISCOVER", ("127.0.0.1", server.bound_port))
+            server.poll_once(wait_timeout=0.1)
+            raw, _ = client.recvfrom(1024)
+            data = json.loads(raw.decode("utf-8"))
+            assert data["magic"] == "GP_SERVER"
+            assert data["port"] == server.bound_port
+            assert server.processor.stats.discoveries == 1
+    finally:
+        server.stop()

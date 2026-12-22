@@ -22,6 +22,7 @@ pyinstaller --onefile --noconsole --clean --noconfirm ^
     --hidden-import=usb_bridge_helper ^
     --hidden-import=gui ^
     --collect-all=vgamepad ^
+    --collect-all=bleak ^
     main.py
 
 if errorlevel 1 (

@@ -1,7 +1,8 @@
-"""Non-blocking UDP server with sequence validation, RTT ping/pong, and neutral watchdog."""
+"""Non-blocking UDP server with auto-discovery, sequence validation, RTT ping/pong, and watchdog."""
 
 from __future__ import annotations
 
+import json
 import logging
 import selectors
 import socket
@@ -23,6 +24,8 @@ from protocol import (
 
 logger = logging.getLogger(__name__)
 
+DISCOVERY_MAGIC = b"GP_DISCOVER"
+
 
 @dataclass
 class ServerStats:
@@ -35,6 +38,7 @@ class ServerStats:
     pings: int = 0
     resets: int = 0
     watchdog_resets: int = 0
+    discoveries: int = 0
 
 
 class PacketProcessor:
@@ -51,8 +55,15 @@ class PacketProcessor:
         self.json_debug = json_debug
         self.validator = SequenceValidator()
         self.stats = ServerStats()
-        self._last_packet_time: float | None = None
+        self.last_packet_time: float | None = None
+        self.last_packet: GamepadPacket | None = None
+        self.last_client_label: str | None = None
         self._active_neutral = True
+
+    def is_client_active(self, stale_after: float = 3.0) -> bool:
+        if self.last_packet_time is None:
+            return False
+        return (time.monotonic() - self.last_packet_time) <= stale_after
 
     def handle_raw(self, raw: bytes) -> tuple[GamepadPacket | None, bool, bytes | None]:
         """Process raw binary/JSON bytes.
@@ -74,6 +85,7 @@ class PacketProcessor:
         # PING bypasses sequence rejection so RTT measurements always respond immediately.
         if packet.packet_type == PacketType.PING:
             self.stats.pings += 1
+            self.last_packet_time = time.monotonic()
             pong = GamepadPacket(
                 sequence=packet.sequence,
                 timestamp_us=packet.timestamp_us,
@@ -87,7 +99,12 @@ class PacketProcessor:
             self.validator.reset()
             self.sink.reset()
             self._active_neutral = True
-            self._last_packet_time = time.monotonic()
+            self.last_packet_time = time.monotonic()
+            self.last_packet = GamepadPacket.neutral(
+                sequence=packet.sequence,
+                transport=packet.transport,
+                packet_type=PacketType.RESET,
+            )
             ack = GamepadPacket(
                 sequence=packet.sequence,
                 timestamp_us=packet.timestamp_us,
@@ -102,7 +119,8 @@ class PacketProcessor:
             self.validator.reset()
             self.sink.reset()
             self._active_neutral = True
-            self._last_packet_time = time.monotonic()
+            self.last_packet_time = time.monotonic()
+            self.last_packet = packet
             return packet, is_json, None
 
         # Reject stale or duplicate STATE packets.
@@ -114,7 +132,8 @@ class PacketProcessor:
         self.stats.resyncs = self.validator.resyncs
         self.stats.accepted += 1
         self.sink.apply(packet)
-        self._last_packet_time = time.monotonic()
+        self.last_packet_time = time.monotonic()
+        self.last_packet = packet
         self._active_neutral = (
             packet.buttons == 0
             and packet.left_trigger == 0
@@ -128,15 +147,16 @@ class PacketProcessor:
 
     def check_watchdog(self) -> bool:
         """Reset gamepad to neutral if no packets arrived within timeout_seconds."""
-        if self._active_neutral or self._last_packet_time is None:
+        if self._active_neutral or self.last_packet_time is None:
             return False
-        if (time.monotonic() - self._last_packet_time) >= self.timeout_seconds:
+        if (time.monotonic() - self.last_packet_time) >= self.timeout_seconds:
             logger.warning(
                 "No packets received for %.2fs — resetting virtual controller to neutral.",
                 self.timeout_seconds,
             )
             self.sink.reset()
             self.validator.reset()
+            self.last_packet = None
             self._active_neutral = True
             self.stats.watchdog_resets += 1
             return True
@@ -144,7 +164,7 @@ class PacketProcessor:
 
 
 class UDPGamepadServer:
-    """Non-blocking UDP listener bound to 0.0.0.0:<port>."""
+    """Non-blocking UDP listener bound to 0.0.0.0:<port> with auto-discovery beacon."""
 
     def __init__(
         self,
@@ -167,6 +187,7 @@ class UDPGamepadServer:
         self._selector = selectors.DefaultSelector()
         self._running = False
         self._last_client: tuple[str, int] | None = None
+        self._hostname = socket.gethostname()
 
     @property
     def bound_port(self) -> int:
@@ -174,10 +195,22 @@ class UDPGamepadServer:
             return self.port
         return int(self._sock.getsockname()[1])
 
+    def _discovery_reply(self) -> bytes:
+        payload = {
+            "magic": "GP_SERVER",
+            "version": 1,
+            "name": self._hostname,
+            "port": self.bound_port,
+        }
+        return json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
     def start(self) -> None:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        # Keep receive buffer generous enough to avoid OS drops during brief bursts.
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        except OSError:
+            pass
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262_144)
         except OSError:
@@ -188,7 +221,7 @@ class UDPGamepadServer:
         self._selector.register(sock, selectors.EVENT_READ)
         self._running = True
         logger.info(
-            "Listening on UDP %s:%d (mode=%s). Press Ctrl+C to stop.",
+            "Listening on UDP %s:%d (mode=%s, auto-discovery=ON).",
             self.host,
             self.bound_port,
             self.transport_mode.wire_name,
@@ -210,13 +243,25 @@ class UDPGamepadServer:
                     logger.debug("UDP recvfrom error: %s", exc)
                     break
 
+                # Fast path: respond to iPhone Auto-Find broadcast/subnet discovery probes.
+                if data.startswith(DISCOVERY_MAGIC):
+                    self.processor.stats.discoveries += 1
+                    try:
+                        self._sock.sendto(self._discovery_reply(), addr)
+                        logger.info("Replied to auto-discovery probe from %s:%d", addr[0], addr[1])
+                    except OSError as exc:
+                        logger.debug("Failed to send discovery reply to %s: %s", addr, exc)
+                    processed += 1
+                    continue
+
                 if self._last_client != addr:
                     if self._last_client is not None:
                         logger.info("Active client switched: %s -> %s", self._last_client, addr)
                         self.processor.validator.reset()
                     else:
-                        logger.info("Client connected from %s:%d", addr[0], addr[1])
+                        logger.info("iPhone connected from %s:%d", addr[0], addr[1])
                     self._last_client = addr
+                    self.processor.last_client_label = f"{addr[0]}:{addr[1]}"
 
                 _pkt, _is_json, reply = self.processor.handle_raw(data)
                 if reply is not None:
@@ -255,12 +300,11 @@ class UDPGamepadServer:
         self.processor.sink.close()
         stats = self.processor.stats
         logger.info(
-            "Server stopped. rx=%d accepted=%d stale=%d dup=%d invalid=%d resync=%d watchdog=%d",
+            "Server stopped. rx=%d accepted=%d stale=%d dup=%d invalid=%d watchdog=%d",
             stats.received,
             stats.accepted,
             stats.dropped_stale,
             stats.dropped_duplicate,
             stats.dropped_invalid,
-            stats.resyncs,
             stats.watchdog_resets,
         )

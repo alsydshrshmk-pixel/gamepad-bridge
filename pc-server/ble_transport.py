@@ -5,16 +5,13 @@ Architecture note:
     (BLE_SERVICE_UUID) and notifies 32-byte binary packets on BLE_INPUT_CHAR_UUID.
     On Windows 10/11, `bleak` uses the WinRT Bluetooth LE backend to scan,
     connect, and subscribe to those notifications.
-
-Dependencies:
-    pip install bleak
-    Windows requires a Bluetooth 4.0+ LE adapter with the Bluetooth Support Service running.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from typing import Any
 
 from server import PacketProcessor
@@ -33,9 +30,7 @@ def _import_bleak() -> tuple[Any, Any]:
         from bleak import BleakClient, BleakScanner  # type: ignore[import-not-found]
     except ImportError as exc:
         raise BLEUnavailableError(
-            "Optional dependency 'bleak' is not installed. "
-            "Install it with: pip install bleak\n"
-            "Falling back to Wi-Fi/USB UDP transport."
+            f"BLE module 'bleak' (or its WinRT backend) is unavailable. Error: {exc}"
         ) from exc
     return BleakClient, BleakScanner
 
@@ -44,69 +39,96 @@ async def run_ble_client(
     processor: PacketProcessor,
     device_name: str = "GamepadController",
     device_address: str | None = None,
-    scan_timeout: float = 10.0,
+    scan_timeout: float = 6.0,
+    stop_event: threading.Event | None = None,
 ) -> None:
     """Scan for the iOS BLE peripheral and stream GATT input notifications into processor."""
     BleakClient, BleakScanner = _import_bleak()
 
-    stop_event = asyncio.Event()
+    def _should_stop() -> bool:
+        return stop_event is not None and stop_event.is_set()
+
     disconnected_event = asyncio.Event()
 
     def _on_disconnect(_client: Any) -> None:
         logger.warning("BLE peripheral disconnected — resetting virtual controller to neutral.")
         processor.sink.reset()
         processor.validator.reset()
+        processor.last_client_label = None
         disconnected_event.set()
 
     def _on_notification(_sender: Any, data: bytearray) -> None:
         processor.handle_raw(bytes(data))
 
     logger.info(
-        "Scanning for BLE gamepad (service=%s, name~=%r, timeout=%.1fs)...",
-        BLE_SERVICE_UUID,
+        "Scanning for iPhone BLE gamepad (name=%r, service=%s)...",
         device_name,
-        scan_timeout,
+        BLE_SERVICE_UUID,
     )
 
     try:
-        while not stop_event.is_set():
+        while not _should_stop():
             target = None
-            if device_address:
-                target = await BleakScanner.find_device_by_address(
-                    device_address, timeout=scan_timeout
-                )
-            else:
-                discovered = await BleakScanner.discover(timeout=scan_timeout, return_adv=True)
-                for dev, adv_data in discovered.values():
-                    adv_name = (adv_data.local_name or dev.name or "").strip()
-                    service_uuids = [u.upper() for u in (adv_data.service_uuids or [])]
-                    if (
-                        BLE_SERVICE_UUID.upper() in service_uuids
-                        or device_name.lower() in adv_name.lower()
-                    ):
-                        target = dev
+            try:
+                if device_address:
+                    target = await BleakScanner.find_device_by_address(
+                        device_address, timeout=scan_timeout
+                    )
+                else:
+                    discovered = await BleakScanner.discover(timeout=scan_timeout, return_adv=True)
+                    if _should_stop():
                         break
+                    nearby_names: list[str] = []
+                    for dev, adv_data in discovered.values():
+                        adv_name = (adv_data.local_name or dev.name or "").strip()
+                        service_uuids = [u.upper() for u in (adv_data.service_uuids or [])]
+                        if adv_name:
+                            nearby_names.append(adv_name)
+                        if (
+                            BLE_SERVICE_UUID.upper() in service_uuids
+                            or device_name.lower() in adv_name.lower()
+                            or "gamepad" in adv_name.lower()
+                        ):
+                            target = dev
+                            break
+                    if target is None and nearby_names:
+                        sample = ", ".join(sorted(set(nearby_names))[:6])
+                        logger.info("BLE scan saw devices (no match yet): %s", sample)
+            except OSError as exc:
+                raise BLEUnavailableError(
+                    "Bluetooth adapter is turned off or unavailable on this PC. "
+                    f"Turn on Bluetooth in Windows Settings. ({exc})"
+                ) from exc
+            except Exception as exc:
+                # WinRT throws BleakError / COMError when Bluetooth radio is disabled.
+                raise BLEUnavailableError(f"BLE scan failed: {exc}") from exc
 
             if target is None:
                 logger.warning(
-                    "No matching BLE gamepad found. Make sure the iOS app is open in "
-                    "Bluetooth mode (advertising stops when backgrounded). Retrying..."
+                    "iPhone BLE gamepad not found yet. Open the iPhone app, pick Bluetooth, "
+                    "keep screen on. Retrying..."
                 )
-                await asyncio.sleep(2.0)
+                for _ in range(15):
+                    if _should_stop():
+                        break
+                    await asyncio.sleep(0.1)
                 continue
 
             disconnected_event.clear()
             logger.info("Connecting to BLE device: %s (%s)", target.name, target.address)
             try:
                 async with BleakClient(
-                    target, disconnected_callback=_on_disconnect
+                    target, disconnected_callback=_on_disconnect, timeout=12.0
                 ) as client:
+                    if _should_stop():
+                        break
                     await client.start_notify(BLE_INPUT_CHAR_UUID, _on_notification)
+                    processor.last_client_label = f"BLE: {target.name or target.address}"
                     logger.info(
-                        "Subscribed to BLE input characteristic %s. Streaming...",
-                        BLE_INPUT_CHAR_UUID,
+                        "BLE connected to %s! Streaming inputs...",
+                        target.name or target.address,
                     )
-                    while not disconnected_event.is_set() and not stop_event.is_set():
+                    while not disconnected_event.is_set() and not _should_stop():
                         processor.check_watchdog()
                         await asyncio.sleep(0.1)
                     try:
@@ -114,17 +136,17 @@ async def run_ble_client(
                     except Exception:
                         pass
             except Exception as exc:
-                logger.warning("BLE connection error: %s — retrying in 2s.", exc)
+                logger.warning("BLE connection error: %s — retrying...", exc)
                 processor.sink.reset()
-                await asyncio.sleep(2.0)
-    except OSError as exc:
-        raise BLEUnavailableError(
-            "Bluetooth LE / WinRT adapter is unavailable or Bluetooth is disabled. "
-            f"Enable Bluetooth in Windows Settings and retry. Underlying error: {exc}"
-        ) from exc
+                processor.last_client_label = None
+                for _ in range(15):
+                    if _should_stop():
+                        break
+                    await asyncio.sleep(0.1)
     except asyncio.CancelledError:
         logger.info("BLE transport cancelled.")
     finally:
+        processor.last_client_label = None
         processor.sink.reset()
 
 
@@ -132,7 +154,8 @@ def run_ble_blocking(
     processor: PacketProcessor,
     device_name: str = "GamepadController",
     device_address: str | None = None,
-    scan_timeout: float = 10.0,
+    scan_timeout: float = 6.0,
+    stop_event: threading.Event | None = None,
 ) -> None:
     """Synchronous entry point for the BLE transport loop."""
     try:
@@ -142,6 +165,7 @@ def run_ble_blocking(
                 device_name=device_name,
                 device_address=device_address,
                 scan_timeout=scan_timeout,
+                stop_event=stop_event,
             )
         )
     except KeyboardInterrupt:

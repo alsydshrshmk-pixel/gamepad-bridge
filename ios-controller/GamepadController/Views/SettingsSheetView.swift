@@ -24,6 +24,47 @@ struct SettingsSheetView: View {
 
                 if settings.transportMode == .wifiUDP {
                     Section("Wi-Fi UDP Settings") {
+                        Button {
+                            commitPort()
+                            transport.autoFindPC(port: settings.udpPort, usbOnly: false)
+                        } label: {
+                            HStack {
+                                Image(systemName: "magnifyingglass.circle.fill")
+                                    .foregroundColor(.cyan)
+                                Text(transport.isScanning ? "Searching for PC…" : "Auto-Find PC on Wi-Fi")
+                                    .fontWeight(.semibold)
+                                Spacer()
+                                if transport.isScanning { ProgressView() }
+                            }
+                        }
+
+                        if !transport.discoveredServers.isEmpty {
+                            ForEach(transport.discoveredServers) { srv in
+                                Button {
+                                    settings.wifiHostIP = srv.ip
+                                    settings.udpPort = srv.port
+                                    portText = String(srv.port)
+                                    settings.useBroadcastDiscovery = false
+                                    HapticEngine.shared.selection()
+                                } label: {
+                                    HStack {
+                                        Image(systemName: srv.isUSB ? "cable.connector" : "desktopcomputer")
+                                            .foregroundColor(.green)
+                                        VStack(alignment: .leading) {
+                                            Text(srv.name).foregroundColor(.primary)
+                                            Text("\(srv.ip):\(srv.port)")
+                                                .font(.caption.monospaced())
+                                                .foregroundColor(.secondary)
+                                        }
+                                        Spacer()
+                                        if settings.wifiHostIP == srv.ip {
+                                            Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         HStack {
                             Text("PC IP Address")
                             Spacer()
@@ -31,7 +72,6 @@ struct SettingsSheetView: View {
                                 .keyboardType(.decimalPad)
                                 .multilineTextAlignment(.trailing)
                                 .foregroundColor(.cyan)
-                                .disabled(settings.useBroadcastDiscovery)
                         }
                         HStack {
                             Text("UDP Port")
@@ -41,41 +81,52 @@ struct SettingsSheetView: View {
                                 .multilineTextAlignment(.trailing)
                                 .foregroundColor(.cyan)
                         }
-                        Toggle("Broadcast UDP (255.255.255.255)", isOn: $settings.useBroadcastDiscovery)
-
-                        HStack {
-                            Button {
-                                transport.startMDNSDiscovery()
-                            } label: {
-                                Label(
-                                    transport.isScanningMDNS ? "Scanning LAN…" : "Discover via Bonjour / mDNS",
-                                    systemImage: "bonjour"
-                                )
-                            }
-                            if transport.isScanningMDNS {
-                                Spacer()
-                                ProgressView()
-                            }
-                        }
-
-                        if !transport.discoveredHosts.isEmpty {
-                            ForEach(transport.discoveredHosts, id: \.self) { host in
-                                Button("Found: \(host)") {
-                                    settings.wifiHostIP = host
-                                    settings.useBroadcastDiscovery = false
-                                }
-                            }
-                        }
+                        Text("Make sure GamepadServer.exe is running and click 'Open Firewall Port' in its window if your PC does not reply.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                     }
                 } else if settings.transportMode == .usbWired {
-                    Section("USB Wired (Tethering / Bridge)") {
+                    Section("USB Wired (Personal Hotspot over USB)") {
                         HStack {
                             Text("Detected iPhone USB IP")
                             Spacer()
                             Text(detectedUSB ?? "Not active")
                                 .font(.system(.caption, design: .monospaced))
-                                .foregroundColor(detectedUSB == nil ? .secondary : .green)
+                                .foregroundColor(detectedUSB == nil ? .orange : .green)
                         }
+
+                        Button {
+                            commitPort()
+                            transport.autoFindPC(port: settings.udpPort, usbOnly: true)
+                        } label: {
+                            HStack {
+                                Image(systemName: "cable.connector")
+                                    .foregroundColor(.cyan)
+                                Text(transport.isScanning ? "Scanning USB Subnet…" : "Auto-Find PC on USB")
+                                    .fontWeight(.semibold)
+                                Spacer()
+                                if transport.isScanning { ProgressView() }
+                            }
+                        }
+
+                        if !transport.discoveredServers.isEmpty {
+                            ForEach(transport.discoveredServers) { srv in
+                                Button {
+                                    settings.usbGatewayOverride = srv.ip
+                                    settings.udpPort = srv.port
+                                    portText = String(srv.port)
+                                    HapticEngine.shared.selection()
+                                } label: {
+                                    HStack {
+                                        Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                                        Text("\(srv.name) (\(srv.ip))")
+                                            .font(.callout.monospaced())
+                                            .foregroundColor(.primary)
+                                    }
+                                }
+                            }
+                        }
+
                         HStack {
                             Text("Target PC IP Override")
                             Spacer()
@@ -92,7 +143,7 @@ struct SettingsSheetView: View {
                                 .multilineTextAlignment(.trailing)
                                 .foregroundColor(.cyan)
                         }
-                        Text("Tip: Enable Personal Hotspot over USB and run pc-server/usb_bridge_helper.py on Windows to confirm the PC's 172.20.10.x IP (or bridge TCP->UDP via iproxy).")
+                        Text("1) Plug iPhone into PC via USB.\n2) Enable Settings → Personal Hotspot → Allow Others to Join.\n3) Tap 'Auto-Find PC on USB' above.")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -109,7 +160,7 @@ struct SettingsSheetView: View {
                             Slider(value: $settings.bleMaxHz, in: 15...90, step: 5)
                                 .tint(.cyan)
                         }
-                        Text("iOS acts as a BLE GATT Peripheral and advertises as 'GamepadController'. Run GamepadServer.exe --transport ble on Windows 10/11. Note: iOS stops BLE advertising when backgrounded.")
+                        Text("Pick 'Bluetooth (BLE)' in GamepadServer.exe on Windows, click Start Server, and keep this iPhone app open in the foreground.")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -136,9 +187,9 @@ struct SettingsSheetView: View {
                 Section("Diagnostics") {
                     Toggle("JSON Debug Packets (UDP only)", isOn: $settings.jsonDebugEnabled)
                     if let err = transport.lastError {
-                        Text("Last error: \(err)")
+                        Text("Status: \(err)")
                             .font(.caption)
-                            .foregroundColor(.red)
+                            .foregroundColor(.orange)
                     }
                 }
             }
@@ -149,7 +200,7 @@ struct SettingsSheetView: View {
                     Button("Close") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Apply & Reconnect") {
+                    Button("Apply & Connect") {
                         commitPort()
                         onApplyAndReconnect()
                         dismiss()

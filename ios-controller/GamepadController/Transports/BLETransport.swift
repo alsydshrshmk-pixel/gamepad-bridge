@@ -3,11 +3,6 @@ import Foundation
 
 /// CoreBluetooth GATT Peripheral transport for streaming throttled 32-byte binary packets
 /// to the Windows `bleak` client.
-///
-/// iOS CoreBluetooth note:
-/// - Advertising pauses automatically when the app enters the background.
-/// - Notification updates are throttled (`maxSendHz`) and re-queued safely when
-///   `peripheralManagerIsReady(toUpdateSubscribers:)` fires.
 final class BLETransport: NSObject, GamepadTransport {
     let mode: TransportMode = .bluetooth
 
@@ -38,7 +33,11 @@ final class BLETransport: NSObject, GamepadTransport {
     func connect() {
         isStopped = false
         onStateChange?(.connecting)
-        peripheralManager = CBPeripheralManager(delegate: self, queue: queue)
+        peripheralManager = CBPeripheralManager(
+            delegate: self,
+            queue: queue,
+            options: [CBPeripheralManagerOptionShowPowerAlertKey: true]
+        )
     }
 
     func disconnect(sendNeutral: Bool) {
@@ -63,12 +62,10 @@ final class BLETransport: NSObject, GamepadTransport {
 
         let nowNs = DispatchTime.now().uptimeNanoseconds
         if !urgent && nowNs - lastSentNs < minIntervalNs {
-            // Retain latest frame so no state update is lost during throttling.
             pendingData = packet.encodeBinary()
             return
         }
 
-        // BLE MTU is compact; always prefer 32-byte binary frame over GATT.
         let payload = packet.encodeBinary()
         let ok = pm.updateValue(payload, for: inputChar, onSubscribedCentrals: nil)
         if ok {
@@ -82,9 +79,9 @@ final class BLETransport: NSObject, GamepadTransport {
     private func setupServiceAndAdvertise(on pm: CBPeripheralManager) {
         let inputChar = CBMutableCharacteristic(
             type: inputCharUUID,
-            properties: [.notify, .writeWithoutResponse],
+            properties: [.notify, .read, .writeWithoutResponse],
             value: nil,
-            permissions: [.writeable]
+            permissions: [.readable, .writeable]
         )
         let pingChar = CBMutableCharacteristic(
             type: pingCharUUID,
@@ -152,6 +149,21 @@ extension BLETransport: CBPeripheralManagerDelegate {
         guard !isStopped else { return }
         subscribedCentrals.removeAll(where: { $0.identifier == central.identifier })
         onStateChange?(subscribedCentrals.isEmpty ? .advertising : .connected)
+    }
+
+    func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {
+        if request.characteristic.uuid == inputCharUUID || request.characteristic.uuid == pingCharUUID {
+            request.value = GamepadPacket.neutral(sequence: 0, transport: .bluetooth, packetType: .pong).encodeBinary()
+            peripheral.respond(to: request, withResult: .success)
+        } else {
+            peripheral.respond(to: request, withResult: .attributeNotFound)
+        }
+    }
+
+    func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
+        for req in requests {
+            peripheral.respond(to: req, withResult: .success)
+        }
     }
 
     func peripheralManagerIsReady(toUpdateSubscribers peripheral: CBPeripheralManager) {
