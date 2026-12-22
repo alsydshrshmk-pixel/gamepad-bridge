@@ -1,0 +1,32 @@
+@echo off
+setlocal enabledelayedexpansion
+cd /d "%~dp0"
+
+echo [GamepadServer] Building standalone Windows executable...
+
+where pyinstaller >nul 2>nul
+if errorlevel 1 (
+    echo ERROR: PyInstaller not found. Run: pip install -r requirements.txt
+    exit /b 1
+)
+
+pyinstaller --onefile --clean --noconfirm ^
+    --name GamepadServer ^
+    --paths "." ^
+    --paths ".." ^
+    --hidden-import=protocol ^
+    --hidden-import=protocol.packet ^
+    --hidden-import=gamepad_bridge ^
+    --hidden-import=server ^
+    --hidden-import=ble_transport ^
+    --collect-all=vgamepad ^
+    main.py
+
+if errorlevel 1 (
+    echo ERROR: PyInstaller build failed.
+    exit /b 1
+)
+
+echo.
+echo [GamepadServer] Build succeeded: dist\GamepadServer.exe
+endlocal

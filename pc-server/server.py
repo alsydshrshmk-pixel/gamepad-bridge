@@ -1,0 +1,266 @@
+"""Non-blocking UDP server with sequence validation, RTT ping/pong, and neutral watchdog."""
+
+from __future__ import annotations
+
+import logging
+import selectors
+import socket
+import time
+from dataclasses import dataclass
+
+from gamepad_bridge import GamepadSink
+
+from protocol import (
+    DEFAULT_UDP_PORT,
+    FLAG_NEUTRAL_RESET,
+    GamepadPacket,
+    PacketError,
+    PacketType,
+    SequenceValidator,
+    TransportMode,
+    decode_packet,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ServerStats:
+    received: int = 0
+    accepted: int = 0
+    dropped_invalid: int = 0
+    dropped_stale: int = 0
+    dropped_duplicate: int = 0
+    resyncs: int = 0
+    pings: int = 0
+    resets: int = 0
+    watchdog_resets: int = 0
+
+
+class PacketProcessor:
+    """Transport-agnostic packet validator and virtual controller dispatcher."""
+
+    def __init__(
+        self,
+        sink: GamepadSink,
+        timeout_seconds: float = 1.5,
+        json_debug: bool = False,
+    ) -> None:
+        self.sink = sink
+        self.timeout_seconds = max(0.25, timeout_seconds)
+        self.json_debug = json_debug
+        self.validator = SequenceValidator()
+        self.stats = ServerStats()
+        self._last_packet_time: float | None = None
+        self._active_neutral = True
+
+    def handle_raw(self, raw: bytes) -> tuple[GamepadPacket | None, bool, bytes | None]:
+        """Process raw binary/JSON bytes.
+
+        Returns (accepted_packet_or_none, is_json, optional_reply_bytes).
+        """
+        self.stats.received += 1
+        try:
+            packet, is_json = decode_packet(raw)
+        except PacketError as exc:
+            self.stats.dropped_invalid += 1
+            logger.debug("Dropped malformed packet (%d bytes): %s", len(raw), exc)
+            return None, False, None
+
+        if self.json_debug:
+            fmt = "JSON" if is_json else "BIN"
+            logger.info("[%s] %s", fmt, packet.to_dict())
+
+        # PING bypasses sequence rejection so RTT measurements always respond immediately.
+        if packet.packet_type == PacketType.PING:
+            self.stats.pings += 1
+            pong = GamepadPacket(
+                sequence=packet.sequence,
+                timestamp_us=packet.timestamp_us,
+                packet_type=PacketType.PONG,
+                transport=packet.transport,
+            )
+            return packet, is_json, pong.to_json() if is_json else pong.to_binary()
+
+        # HELLO resets sequence tracking for a fresh client session and sends ACK via PONG.
+        if packet.packet_type == PacketType.HELLO:
+            self.validator.reset()
+            self.sink.reset()
+            self._active_neutral = True
+            self._last_packet_time = time.monotonic()
+            ack = GamepadPacket(
+                sequence=packet.sequence,
+                timestamp_us=packet.timestamp_us,
+                packet_type=PacketType.PONG,
+                transport=packet.transport,
+            )
+            return packet, is_json, ack.to_json() if is_json else ack.to_binary()
+
+        # Explicit RESET always neutralizes the controller immediately.
+        if packet.packet_type == PacketType.RESET or (packet.flags & FLAG_NEUTRAL_RESET):
+            self.stats.resets += 1
+            self.validator.reset()
+            self.sink.reset()
+            self._active_neutral = True
+            self._last_packet_time = time.monotonic()
+            return packet, is_json, None
+
+        # Reject stale or duplicate STATE packets.
+        if not self.validator.accept(packet.sequence):
+            self.stats.dropped_stale = self.validator.dropped_stale
+            self.stats.dropped_duplicate = self.validator.dropped_duplicate
+            return None, is_json, None
+
+        self.stats.resyncs = self.validator.resyncs
+        self.stats.accepted += 1
+        self.sink.apply(packet)
+        self._last_packet_time = time.monotonic()
+        self._active_neutral = (
+            packet.buttons == 0
+            and packet.left_trigger == 0
+            and packet.right_trigger == 0
+            and packet.left_stick_x == 0
+            and packet.left_stick_y == 0
+            and packet.right_stick_x == 0
+            and packet.right_stick_y == 0
+        )
+        return packet, is_json, None
+
+    def check_watchdog(self) -> bool:
+        """Reset gamepad to neutral if no packets arrived within timeout_seconds."""
+        if self._active_neutral or self._last_packet_time is None:
+            return False
+        if (time.monotonic() - self._last_packet_time) >= self.timeout_seconds:
+            logger.warning(
+                "No packets received for %.2fs — resetting virtual controller to neutral.",
+                self.timeout_seconds,
+            )
+            self.sink.reset()
+            self.validator.reset()
+            self._active_neutral = True
+            self.stats.watchdog_resets += 1
+            return True
+        return False
+
+
+class UDPGamepadServer:
+    """Non-blocking UDP listener bound to 0.0.0.0:<port>."""
+
+    def __init__(
+        self,
+        sink: GamepadSink,
+        host: str = "0.0.0.0",
+        port: int = DEFAULT_UDP_PORT,
+        transport_mode: TransportMode = TransportMode.WIFI_UDP,
+        timeout_seconds: float = 1.5,
+        json_debug: bool = False,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.transport_mode = transport_mode
+        self.processor = PacketProcessor(
+            sink=sink,
+            timeout_seconds=timeout_seconds,
+            json_debug=json_debug,
+        )
+        self._sock: socket.socket | None = None
+        self._selector = selectors.DefaultSelector()
+        self._running = False
+        self._last_client: tuple[str, int] | None = None
+
+    @property
+    def bound_port(self) -> int:
+        if self._sock is None:
+            return self.port
+        return int(self._sock.getsockname()[1])
+
+    def start(self) -> None:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # Keep receive buffer generous enough to avoid OS drops during brief bursts.
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262_144)
+        except OSError:
+            pass
+        sock.bind((self.host, self.port))
+        sock.setblocking(False)
+        self._sock = sock
+        self._selector.register(sock, selectors.EVENT_READ)
+        self._running = True
+        logger.info(
+            "Listening on UDP %s:%d (mode=%s). Press Ctrl+C to stop.",
+            self.host,
+            self.bound_port,
+            self.transport_mode.wire_name,
+        )
+
+    def poll_once(self, wait_timeout: float = 0.05) -> int:
+        """Process all currently queued datagrams without blocking gameplay."""
+        if self._sock is None:
+            return 0
+        processed = 0
+        events = self._selector.select(timeout=wait_timeout)
+        for _key, _mask in events:
+            while True:
+                try:
+                    data, addr = self._sock.recvfrom(4096)
+                except BlockingIOError:
+                    break
+                except OSError as exc:
+                    logger.debug("UDP recvfrom error: %s", exc)
+                    break
+
+                if self._last_client != addr:
+                    if self._last_client is not None:
+                        logger.info("Active client switched: %s -> %s", self._last_client, addr)
+                        self.processor.validator.reset()
+                    else:
+                        logger.info("Client connected from %s:%d", addr[0], addr[1])
+                    self._last_client = addr
+
+                _pkt, _is_json, reply = self.processor.handle_raw(data)
+                if reply is not None:
+                    try:
+                        self._sock.sendto(reply, addr)
+                    except OSError as exc:
+                        logger.debug("Failed to send UDP reply to %s: %s", addr, exc)
+                processed += 1
+
+        self.processor.check_watchdog()
+        return processed
+
+    def run_forever(self) -> None:
+        self.start()
+        try:
+            while self._running:
+                self.poll_once(wait_timeout=0.05)
+        except KeyboardInterrupt:
+            logger.info("Shutdown requested (Ctrl+C).")
+        finally:
+            self.stop()
+
+    def stop(self) -> None:
+        self._running = False
+        if self._sock is not None:
+            try:
+                self._selector.unregister(self._sock)
+            except Exception:
+                pass
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+        self._selector.close()
+        self.processor.sink.close()
+        stats = self.processor.stats
+        logger.info(
+            "Server stopped. rx=%d accepted=%d stale=%d dup=%d invalid=%d resync=%d watchdog=%d",
+            stats.received,
+            stats.accepted,
+            stats.dropped_stale,
+            stats.dropped_duplicate,
+            stats.dropped_invalid,
+            stats.resyncs,
+            stats.watchdog_resets,
+        )

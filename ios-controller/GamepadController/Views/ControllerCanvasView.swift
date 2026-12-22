@@ -1,0 +1,131 @@
+import SwiftUI
+
+struct ControllerCanvasView: View {
+    @ObservedObject var layoutStore: LayoutStore
+    let controllerState: ControllerState
+    let usePlayStationLabels: Bool
+    let isEditing: Bool
+    @Binding var selectedControl: ControlID
+    let resetToken: Int
+    let onStateChange: (ControllerState, Bool) -> Void
+
+    @State private var dragStartCenter: [ControlID: CGPoint] = [:]
+    @State private var pinchStartScale: [ControlID: Double] = [:]
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            ZStack {
+                if isEditing && layoutStore.snapToGrid {
+                    GridOverlayView()
+                        .allowsHitTesting(false)
+                }
+
+                // Render controls in their clamped positions
+                ForEach(layoutStore.items) { item in
+                    let center = item.clampedCenter(in: size)
+                    let view = ControlVisualView(
+                        item: item,
+                        state: isEditing ? ControllerState() : controllerState,
+                        usePlayStationLabels: usePlayStationLabels,
+                        isEditing: isEditing,
+                        isSelected: isEditing && selectedControl == item.controlID
+                    )
+                    .position(center)
+
+                    if isEditing {
+                        view
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                selectedControl = item.controlID
+                                HapticEngine.shared.selection()
+                            }
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { value in
+                                        selectedControl = item.controlID
+                                        let start = dragStartCenter[item.controlID] ?? center
+                                        if dragStartCenter[item.controlID] == nil {
+                                            dragStartCenter[item.controlID] = center
+                                        }
+                                        var relX = Double((start.x + value.translation.width) / max(1, size.width))
+                                        var relY = Double((start.y + value.translation.height) / max(1, size.height))
+                                        if layoutStore.snapToGrid {
+                                            relX = (relX / 0.02).rounded() * 0.02
+                                            relY = (relY / 0.02).rounded() * 0.02
+                                        }
+                                        layoutStore.updateItem(item.controlID) { copy in
+                                            copy.relativeX = relX
+                                            copy.relativeY = relY
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        dragStartCenter.removeValue(forKey: item.controlID)
+                                    }
+                            )
+                            .simultaneousGesture(
+                                MagnificationGesture()
+                                    .onChanged { mag in
+                                        selectedControl = item.controlID
+                                        let baseScale = pinchStartScale[item.controlID] ?? item.scale
+                                        if pinchStartScale[item.controlID] == nil {
+                                            pinchStartScale[item.controlID] = item.scale
+                                        }
+                                        layoutStore.updateItem(item.controlID) { copy in
+                                            copy.scale = baseScale * Double(mag)
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        pinchStartScale.removeValue(forKey: item.controlID)
+                                    }
+                            )
+                    } else {
+                        view.allowsHitTesting(false)
+                    }
+                }
+
+                // True UIKit multi-touch overlay is mounted ONLY in gameplay mode.
+                if !isEditing {
+                    MultiTouchControlSurface(
+                        layoutItems: layoutStore.items,
+                        canvasSize: size,
+                        resetToken: resetToken,
+                        onStateChange: onStateChange
+                    )
+                    .frame(width: size.width, height: size.height)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipped()
+        }
+    }
+}
+
+private struct GridOverlayView: View {
+    var body: some View {
+        Canvas { context, size in
+            let stepX = size.width / 20.0
+            let stepY = size.height / 12.0
+            var path = Path()
+            var x: CGFloat = stepX
+            while x < size.width {
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: size.height))
+                x += stepX
+            }
+            var y: CGFloat = stepY
+            while y < size.height {
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: size.width, y: y))
+                y += stepY
+            }
+            context.stroke(path, with: .color(Color.white.opacity(0.06)), lineWidth: 0.75)
+
+            // Center crosshair guide
+            var centerPath = Path()
+            centerPath.move(to: CGPoint(x: size.width * 0.5, y: 0))
+            centerPath.addLine(to: CGPoint(x: size.width * 0.5, y: size.height))
+            context.stroke(centerPath, with: .color(HUDTheme.accentCyan.opacity(0.22)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+        }
+    }
+}

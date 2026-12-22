@@ -1,0 +1,3 @@
+# Cross-platform lint/test dependencies (used in Linux/Windows CI)
+pytest>=8.0.0
+ruff>=0.4.0

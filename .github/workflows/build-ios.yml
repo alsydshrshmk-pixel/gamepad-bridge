@@ -1,0 +1,60 @@
+name: Build iOS Controller (unsigned .ipa)
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "ios-controller/**"
+      - "protocol/**"
+      - ".github/workflows/build-ios.yml"
+  pull_request:
+    paths:
+      - "ios-controller/**"
+      - "protocol/**"
+      - ".github/workflows/build-ios.yml"
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        run: |
+          xcodebuild -version
+          ls -la ios-controller/GamepadController.xcodeproj
+
+      - name: Build unsigned iOS app bundle
+        run: |
+          xcodebuild \
+            -project ios-controller/GamepadController.xcodeproj \
+            -scheme GamepadController \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ios-controller/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO \
+            build
+
+      - name: Package unsigned .ipa
+        run: |
+          APP_PATH="ios-controller/build/Build/Products/Release-iphoneos/GamepadController.app"
+          test -d "$APP_PATH"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/GamepadController.app
+          zip -qry GamepadController-unsigned.ipa Payload
+          rm -rf Payload
+          ls -lh GamepadController-unsigned.ipa
+
+      - name: Upload unsigned .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GamepadController-ios-unsigned-ipa
+          path: GamepadController-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30

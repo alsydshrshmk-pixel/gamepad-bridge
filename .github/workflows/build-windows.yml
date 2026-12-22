@@ -1,0 +1,76 @@
+name: Build Windows Server (.exe)
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "pc-server/**"
+      - "protocol/**"
+      - "tools/**"
+      - ".github/workflows/build-windows.yml"
+  pull_request:
+    paths:
+      - "pc-server/**"
+      - "protocol/**"
+      - "tools/**"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pc-server/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pc-server/requirements.txt
+
+      - name: Lint Python with ruff
+        run: ruff check protocol pc-server tools
+
+      - name: Run protocol loopback & server integration tests
+        run: |
+          python protocol/loopback_test.py
+          python tools/latency_probe.py --self-test --count 25
+          pytest -v
+
+      - name: Build GamepadServer.exe with PyInstaller
+        run: |
+          Push-Location pc-server
+          pyinstaller --onefile --clean --noconfirm `
+            --name GamepadServer `
+            --paths "." `
+            --paths ".." `
+            --hidden-import=protocol `
+            --hidden-import=protocol.packet `
+            --hidden-import=gamepad_bridge `
+            --hidden-import=server `
+            --hidden-import=ble_transport `
+            --collect-all=vgamepad `
+            main.py
+          Pop-Location
+
+      - name: Verify executable dry-run CLI help
+        run: ./pc-server/dist/GamepadServer.exe --help
+
+      - name: Upload GamepadServer.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GamepadServer-windows-x64
+          path: pc-server/dist/GamepadServer.exe
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,376 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		7BFC566765CCA0C86C6DB5F1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B0CAE9DBF08723A33CE40815 /* Assets.xcassets */; };
+		8BF9CBF97D2D4BD4DEC1BA91 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FFFEB6A166E80288539F9C1 /* AppDelegate.swift */; };
+		2994FF57485233E9A650672D /* GamepadControllerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29731AF49A5F193E1860D7E7 /* GamepadControllerApp.swift */; };
+		327BE9DA9D6AEE89C66200B7 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB9BE14ADC1617E95B03EF28 /* AppSettings.swift */; };
+		92E092ACC8E25453A47003B7 /* ControllerState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 932B0048561E0617A32D8972 /* ControllerState.swift */; };
+		646E6B58759020211DF3065D /* LayoutConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA42DB23B44953858DCC8618 /* LayoutConfig.swift */; };
+		CA1B15420859078AB6856425 /* GamepadProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3AFFD6E6806377B57D51E18 /* GamepadProtocol.swift */; };
+		A20BE3C2D91DF12290222F6F /* HapticEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02D3866DF26BC61DB4B51C74 /* HapticEngine.swift */; };
+		0E6619CC34A0E27F73B7E046 /* NetworkInfoHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = B25C22354F73076F44FD1198 /* NetworkInfoHelper.swift */; };
+		52F2901912DD8976AE47FFA9 /* BLETransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A23D056104AF4103FA3F1933 /* BLETransport.swift */; };
+		9D8B80D9EAECB96468489311 /* TransportProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 962C840FE28FC63AF1C27548 /* TransportProtocol.swift */; };
+		5324B2299524AAE529FD3364 /* UDPTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC8FB7D05AA69C485D2DC37F /* UDPTransport.swift */; };
+		AA78DD9A0407FDEB68977629 /* ControllerCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B1E0CB33A601CB98B961107 /* ControllerCanvasView.swift */; };
+		7A45D728378FA0E841DBC577 /* ControlViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A94401923BE3C00B69B50B7 /* ControlViews.swift */; };
+		3A1374D78E24E5467871C2A0 /* MultiTouchControlSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 128FF09AE1AFCC5F2789FA06 /* MultiTouchControlSurface.swift */; };
+		058FB0016C88BC382121FCE8 /* EditLayoutInspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01FF3A5E3DDA458D0292509C /* EditLayoutInspectorView.swift */; };
+		2B0FDC59855BD3FF72F47984 /* RootGamepadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0D7033712D1F1BF7F94EFD5 /* RootGamepadView.swift */; };
+		039082E13CC6F10B6FE613AB /* SettingsSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40FC4E8669006240A88B06D /* SettingsSheetView.swift */; };
+		B7017B42A40F584E58AA3FE8 /* TopStatusBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24025E7B630D5BB3EC954D53 /* TopStatusBarView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		D2D2C0FF49904EF2799CAD62 /* GamepadController.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GamepadController.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B0CAE9DBF08723A33CE40815 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		CA029650853C7DDA3EFE477F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		6FFFEB6A166E80288539F9C1 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppDelegate.swift"; sourceTree = "<group>"; };
+		29731AF49A5F193E1860D7E7 /* GamepadControllerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GamepadControllerApp.swift"; sourceTree = "<group>"; };
+		DB9BE14ADC1617E95B03EF28 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppSettings.swift"; sourceTree = "<group>"; };
+		932B0048561E0617A32D8972 /* ControllerState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ControllerState.swift"; sourceTree = "<group>"; };
+		BA42DB23B44953858DCC8618 /* LayoutConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LayoutConfig.swift"; sourceTree = "<group>"; };
+		D3AFFD6E6806377B57D51E18 /* GamepadProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GamepadProtocol.swift"; sourceTree = "<group>"; };
+		02D3866DF26BC61DB4B51C74 /* HapticEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HapticEngine.swift"; sourceTree = "<group>"; };
+		B25C22354F73076F44FD1198 /* NetworkInfoHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NetworkInfoHelper.swift"; sourceTree = "<group>"; };
+		A23D056104AF4103FA3F1933 /* BLETransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BLETransport.swift"; sourceTree = "<group>"; };
+		962C840FE28FC63AF1C27548 /* TransportProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TransportProtocol.swift"; sourceTree = "<group>"; };
+		AC8FB7D05AA69C485D2DC37F /* UDPTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UDPTransport.swift"; sourceTree = "<group>"; };
+		7B1E0CB33A601CB98B961107 /* ControllerCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ControllerCanvasView.swift"; sourceTree = "<group>"; };
+		1A94401923BE3C00B69B50B7 /* ControlViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ControlViews.swift"; sourceTree = "<group>"; };
+		128FF09AE1AFCC5F2789FA06 /* MultiTouchControlSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MultiTouchControlSurface.swift"; sourceTree = "<group>"; };
+		01FF3A5E3DDA458D0292509C /* EditLayoutInspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EditLayoutInspectorView.swift"; sourceTree = "<group>"; };
+		E0D7033712D1F1BF7F94EFD5 /* RootGamepadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RootGamepadView.swift"; sourceTree = "<group>"; };
+		C40FC4E8669006240A88B06D /* SettingsSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsSheetView.swift"; sourceTree = "<group>"; };
+		24025E7B630D5BB3EC954D53 /* TopStatusBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TopStatusBarView.swift"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1417086580882FF6734AF9A5 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		3550D91DC87EE55DBB84EDCE = {
+			isa = PBXGroup;
+			children = (
+				DEFD8A7D1D2607AB9216578B /* GamepadController */,
+				09C58B7302EDA1DA079F4969 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		09C58B7302EDA1DA079F4969 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D2D2C0FF49904EF2799CAD62 /* GamepadController.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		DEFD8A7D1D2607AB9216578B /* GamepadController */ = {
+			isa = PBXGroup;
+			children = (
+				EA58F100910C7F163EE3DFD6 /* App */,
+				E964485B18C0E9A58A425003 /* Models */,
+				F0ED93FE12A1D80BE0952C2B /* Protocol */,
+				ECE8AEB83A3D40D56983AB14 /* Services */,
+				6AA13123490E455C539525BB /* Transports */,
+				9F8CC4BA60C26DE0432C5C53 /* Views */,
+				B0CAE9DBF08723A33CE40815 /* Assets.xcassets */,
+			);
+			path = "GamepadController";
+			sourceTree = "<group>";
+		};
+		EA58F100910C7F163EE3DFD6 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				29731AF49A5F193E1860D7E7 /* GamepadControllerApp.swift */,
+				6FFFEB6A166E80288539F9C1 /* AppDelegate.swift */,
+				CA029650853C7DDA3EFE477F /* Info.plist */,
+			);
+			path = "App";
+			sourceTree = "<group>";
+		};
+		E964485B18C0E9A58A425003 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				932B0048561E0617A32D8972 /* ControllerState.swift */,
+				BA42DB23B44953858DCC8618 /* LayoutConfig.swift */,
+				DB9BE14ADC1617E95B03EF28 /* AppSettings.swift */,
+			);
+			path = "Models";
+			sourceTree = "<group>";
+		};
+		F0ED93FE12A1D80BE0952C2B /* Protocol */ = {
+			isa = PBXGroup;
+			children = (
+				D3AFFD6E6806377B57D51E18 /* GamepadProtocol.swift */,
+			);
+			path = "Protocol";
+			sourceTree = "<group>";
+		};
+		ECE8AEB83A3D40D56983AB14 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				02D3866DF26BC61DB4B51C74 /* HapticEngine.swift */,
+				B25C22354F73076F44FD1198 /* NetworkInfoHelper.swift */,
+			);
+			path = "Services";
+			sourceTree = "<group>";
+		};
+		6AA13123490E455C539525BB /* Transports */ = {
+			isa = PBXGroup;
+			children = (
+				962C840FE28FC63AF1C27548 /* TransportProtocol.swift */,
+				A23D056104AF4103FA3F1933 /* BLETransport.swift */,
+				AC8FB7D05AA69C485D2DC37F /* UDPTransport.swift */,
+			);
+			path = "Transports";
+			sourceTree = "<group>";
+		};
+		9F8CC4BA60C26DE0432C5C53 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				C41118B4FCFA7E50386F488F /* Controls */,
+				01FF3A5E3DDA458D0292509C /* EditLayoutInspectorView.swift */,
+				24025E7B630D5BB3EC954D53 /* TopStatusBarView.swift */,
+				7B1E0CB33A601CB98B961107 /* ControllerCanvasView.swift */,
+				C40FC4E8669006240A88B06D /* SettingsSheetView.swift */,
+				E0D7033712D1F1BF7F94EFD5 /* RootGamepadView.swift */,
+			);
+			path = "Views";
+			sourceTree = "<group>";
+		};
+		C41118B4FCFA7E50386F488F /* Controls */ = {
+			isa = PBXGroup;
+			children = (
+				128FF09AE1AFCC5F2789FA06 /* MultiTouchControlSurface.swift */,
+				1A94401923BE3C00B69B50B7 /* ControlViews.swift */,
+			);
+			path = "Controls";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		BCFF93C5459B6B630B40FF00 /* GamepadController */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 56A5AE6A5C13465025C1D503 /* Build configuration list for PBXNativeTarget "GamepadController" */;
+			buildPhases = (
+				88FEFE9E03A99A41610B737A /* Sources */,
+				1417086580882FF6734AF9A5 /* Frameworks */,
+				5491565A12AF0B6720F94A93 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = GamepadController;
+			productName = GamepadController;
+			productReference = D2D2C0FF49904EF2799CAD62 /* GamepadController.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		10B37125635F46D997C25942 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1540;
+				LastUpgradeCheck = 1540;
+				TargetAttributes = {
+					BCFF93C5459B6B630B40FF00 = {
+						CreatedOnToolsVersion = 15.4;
+					};
+				};
+			};
+			buildConfigurationList = B096892054013173296C505E /* Build configuration list for PBXProject "GamepadController" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 3550D91DC87EE55DBB84EDCE;
+			productRefGroup = 09C58B7302EDA1DA079F4969 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				BCFF93C5459B6B630B40FF00 /* GamepadController */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		5491565A12AF0B6720F94A93 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7BFC566765CCA0C86C6DB5F1 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		88FEFE9E03A99A41610B737A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8BF9CBF97D2D4BD4DEC1BA91 /* AppDelegate.swift in Sources */,
+				2994FF57485233E9A650672D /* GamepadControllerApp.swift in Sources */,
+				327BE9DA9D6AEE89C66200B7 /* AppSettings.swift in Sources */,
+				92E092ACC8E25453A47003B7 /* ControllerState.swift in Sources */,
+				646E6B58759020211DF3065D /* LayoutConfig.swift in Sources */,
+				CA1B15420859078AB6856425 /* GamepadProtocol.swift in Sources */,
+				A20BE3C2D91DF12290222F6F /* HapticEngine.swift in Sources */,
+				0E6619CC34A0E27F73B7E046 /* NetworkInfoHelper.swift in Sources */,
+				52F2901912DD8976AE47FFA9 /* BLETransport.swift in Sources */,
+				9D8B80D9EAECB96468489311 /* TransportProtocol.swift in Sources */,
+				5324B2299524AAE529FD3364 /* UDPTransport.swift in Sources */,
+				AA78DD9A0407FDEB68977629 /* ControllerCanvasView.swift in Sources */,
+				7A45D728378FA0E841DBC577 /* ControlViews.swift in Sources */,
+				3A1374D78E24E5467871C2A0 /* MultiTouchControlSurface.swift in Sources */,
+				058FB0016C88BC382121FCE8 /* EditLayoutInspectorView.swift in Sources */,
+				2B0FDC59855BD3FF72F47984 /* RootGamepadView.swift in Sources */,
+				039082E13CC6F10B6FE613AB /* SettingsSheetView.swift in Sources */,
+				B7017B42A40F584E58AA3FE8 /* TopStatusBarView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		D7EA129AA5D3F43416979E97 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		26E401D4A77E0A76FA1D9CE5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		E629AA4BB41450B83D758A9A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = GamepadController/App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.gamepadbridge.controller;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		5A90E6623C7243ADD28A9EAC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = GamepadController/App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.gamepadbridge.controller;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B096892054013173296C505E /* Build configuration list for PBXProject "GamepadController" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D7EA129AA5D3F43416979E97 /* Debug */,
+				26E401D4A77E0A76FA1D9CE5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		56A5AE6A5C13465025C1D503 /* Build configuration list for PBXNativeTarget "GamepadController" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E629AA4BB41450B83D758A9A /* Debug */,
+				5A90E6623C7243ADD28A9EAC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 10B37125635F46D997C25942 /* Project object */;
+}

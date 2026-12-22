@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+*.spec
+
+# Windows / PyInstaller
+GamepadServer.exe
+
+# macOS / Xcode / iOS
+.DS_Store
+DerivedData/
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.xcarchive
+*.xcuserstate
+xcuserdata/
+ios-controller/build/
+
+# Logs / temp
+*.log
+.env

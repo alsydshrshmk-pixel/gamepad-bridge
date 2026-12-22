@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Integration tests for UDPGamepadServer (dry-run mode), watchdog reset, and latency_probe."""
+
+from __future__ import annotations
+
+import socket
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SERVER_DIR = ROOT / "pc-server"
+for p in (str(ROOT), str(SERVER_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from gamepad_bridge import DryRunGamepadSink, apply_radial_deadzone, apply_trigger_deadzone  # noqa: E402
+from latency_probe import compute_stats  # noqa: E402
+from server import UDPGamepadServer  # noqa: E402
+
+from protocol import ButtonFlag, GamepadPacket, PacketType, TransportMode, decode_packet  # noqa: E402
+
+
+def test_radial_and_trigger_deadzone() -> None:
+    assert apply_radial_deadzone(1000, 1000, deadzone=0.10) == (0, 0)
+    x, y = apply_radial_deadzone(32767, 0, deadzone=0.10)
+    assert x == 32767 and y == 0
+    assert apply_trigger_deadzone(10, deadzone=0.10) == 0
+    assert apply_trigger_deadzone(255, deadzone=0.10) == 255
+
+
+def test_udp_server_sequence_ping_reset() -> None:
+    sink = DryRunGamepadSink(deadzone=0.08, log_changes=False)
+    server = UDPGamepadServer(sink=sink, host="127.0.0.1", port=0, timeout_seconds=0.5)
+    server.start()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+            client.settimeout(1.0)
+            addr = ("127.0.0.1", server.bound_port)
+
+            # Send valid state packet (seq=1)
+            pkt1 = GamepadPacket(
+                sequence=1,
+                timestamp_us=1000,
+                buttons=int(ButtonFlag.A | ButtonFlag.RIGHT_SHOULDER),
+                right_trigger=255,
+                left_stick_x=20000,
+                transport=TransportMode.WIFI_UDP,
+            )
+            client.sendto(pkt1.to_binary(), addr)
+            server.poll_once(wait_timeout=0.1)
+            assert sink.applied_count == 1
+            assert sink.last_state is not None and sink.last_state[0] == int(
+                ButtonFlag.A | ButtonFlag.RIGHT_SHOULDER
+            )
+
+            # Send duplicate (seq=1) -> dropped
+            client.sendto(pkt1.to_binary(), addr)
+            server.poll_once(wait_timeout=0.05)
+            assert sink.applied_count == 1
+            assert server.processor.stats.dropped_duplicate == 1
+
+            # Send newer (seq=3) then stale (seq=2) -> seq=2 dropped
+            pkt3 = GamepadPacket(sequence=3, timestamp_us=3000, buttons=int(ButtonFlag.X))
+            pkt2 = GamepadPacket(sequence=2, timestamp_us=2000, buttons=int(ButtonFlag.Y))
+            client.sendto(pkt3.to_binary(), addr)
+            client.sendto(pkt2.to_binary(), addr)
+            server.poll_once(wait_timeout=0.05)
+            assert sink.applied_count == 2
+            assert server.processor.stats.dropped_stale == 1
+
+            # Send PING -> expect PONG with matching sequence and timestamp
+            ping = GamepadPacket(sequence=99, timestamp_us=987654, packet_type=PacketType.PING)
+            client.sendto(ping.to_binary(), addr)
+            server.poll_once(wait_timeout=0.05)
+            reply, _ = client.recvfrom(2048)
+            pong, is_json = decode_packet(reply)
+            assert not is_json
+            assert pong.packet_type == PacketType.PONG
+            assert pong.sequence == 99
+            assert pong.timestamp_us == 987654
+
+            # Send explicit RESET -> neutral state
+            rst = GamepadPacket.neutral(sequence=4, packet_type=PacketType.RESET)
+            client.sendto(rst.to_binary(), addr)
+            server.poll_once(wait_timeout=0.05)
+            assert sink.last_state == (0, 0, 0, 0, 0, 0, 0)
+    finally:
+        server.stop()
+
+
+def test_latency_stats_calculation() -> None:
+    stats = compute_stats([1.0, 2.0, 3.0, 4.0, 5.0], sent=5)
+    assert stats["loss_pct"] == 0.0
+    assert stats["min_ms"] == 1.0
+    assert stats["p50_ms"] == 3.0
+    assert stats["p95_ms"] > 4.5
+    assert stats["jitter_ms"] >= 0.0

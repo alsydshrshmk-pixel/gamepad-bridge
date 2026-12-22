@@ -1,0 +1,72 @@
+import Foundation
+
+final class AppSettings: ObservableObject {
+    private let defaults = UserDefaults.standard
+
+    @Published var transportMode: TransportMode {
+        didSet { defaults.set(Int(transportMode.rawValue), forKey: Keys.transportMode) }
+    }
+    @Published var wifiHostIP: String {
+        didSet { defaults.set(wifiHostIP, forKey: Keys.wifiHostIP) }
+    }
+    @Published var udpPort: UInt16 {
+        didSet { defaults.set(Int(udpPort), forKey: Keys.udpPort) }
+    }
+    @Published var usbGatewayOverride: String {
+        didSet { defaults.set(usbGatewayOverride, forKey: Keys.usbGatewayOverride) }
+    }
+    @Published var useBroadcastDiscovery: Bool {
+        didSet { defaults.set(useBroadcastDiscovery, forKey: Keys.useBroadcastDiscovery) }
+    }
+    @Published var usePlayStationLabels: Bool {
+        didSet { defaults.set(usePlayStationLabels, forKey: Keys.usePlayStationLabels) }
+    }
+    @Published var hapticsEnabled: Bool {
+        didSet { defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled) }
+    }
+    @Published var jsonDebugEnabled: Bool {
+        didSet { defaults.set(jsonDebugEnabled, forKey: Keys.jsonDebugEnabled) }
+    }
+    @Published var localDeadzone: Double {
+        didSet { defaults.set(localDeadzone, forKey: Keys.localDeadzone) }
+    }
+    @Published var bleMaxHz: Double {
+        didSet { defaults.set(bleMaxHz, forKey: Keys.bleMaxHz) }
+    }
+
+    private enum Keys {
+        static let transportMode = "GamepadController.transportMode"
+        static let wifiHostIP = "GamepadController.wifiHostIP"
+        static let udpPort = "GamepadController.udpPort"
+        static let usbGatewayOverride = "GamepadController.usbGatewayOverride"
+        static let useBroadcastDiscovery = "GamepadController.useBroadcastDiscovery"
+        static let usePlayStationLabels = "GamepadController.usePlayStationLabels"
+        static let hapticsEnabled = "GamepadController.hapticsEnabled"
+        static let jsonDebugEnabled = "GamepadController.jsonDebugEnabled"
+        static let localDeadzone = "GamepadController.localDeadzone"
+        static let bleMaxHz = "GamepadController.bleMaxHz"
+    }
+
+    init() {
+        let rawMode = defaults.object(forKey: Keys.transportMode) as? Int ?? Int(TransportMode.wifiUDP.rawValue)
+        self.transportMode = TransportMode(rawValue: UInt8(rawMode)) ?? .wifiUDP
+        self.wifiHostIP = defaults.string(forKey: Keys.wifiHostIP) ?? "192.168.1.100"
+        let savedPort = defaults.object(forKey: Keys.udpPort) as? Int ?? Int(GamepadProtocolConstants.defaultUDPPort)
+        self.udpPort = UInt16(max(1, min(65535, savedPort)))
+        self.usbGatewayOverride = defaults.string(forKey: Keys.usbGatewayOverride) ?? ""
+        self.useBroadcastDiscovery = defaults.bool(forKey: Keys.useBroadcastDiscovery)
+        self.usePlayStationLabels = defaults.bool(forKey: Keys.usePlayStationLabels)
+        self.hapticsEnabled = defaults.object(forKey: Keys.hapticsEnabled) as? Bool ?? true
+        self.jsonDebugEnabled = defaults.bool(forKey: Keys.jsonDebugEnabled)
+        self.localDeadzone = defaults.object(forKey: Keys.localDeadzone) as? Double ?? 0.05
+        self.bleMaxHz = defaults.object(forKey: Keys.bleMaxHz) as? Double ?? 60.0
+    }
+
+    var resolvedUSBTargetHost: String {
+        let trimmed = usbGatewayOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        return NetworkInfoHelper.suggestedUSBPCAddress() ?? "172.20.10.2"
+    }
+}

@@ -1,0 +1,14 @@
+# Windows PC Server runtime dependencies
+# Note: ViGEmBus driver must be installed separately on Windows:
+#   https://github.com/nefarius/ViGEmBus/releases
+vgamepad>=0.1.0; sys_platform == "win32"
+
+# Optional BLE GATT client transport (requires Bluetooth LE adapter + WinRT on Windows 10/11)
+bleak>=0.22.0
+
+# Packaging to standalone Windows executable
+pyinstaller>=6.6.0
+
+# Dev / QA tooling
+pytest>=8.0.0
+ruff>=0.4.0
