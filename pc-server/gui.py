@@ -678,6 +678,7 @@ class GamepadServerGUI:
 
     def _run_worker(self, sink: object, mode: TransportMode, port: int) -> None:
         udp_server: UDPGamepadServer | None = None
+        error_msg: str | None = None
         try:
             if mode == TransportMode.BLUETOOTH:
                 processor = PacketProcessor(sink=sink, timeout_seconds=1.5)  # type: ignore[arg-type]
@@ -707,11 +708,13 @@ class GamepadServerGUI:
             while not self._stop_event.is_set():
                 udp_server.poll_once(wait_timeout=0.05)
         except OSError as exc:
+            error_msg = f"Port {port} error: {exc}"
             logging.getLogger("GUI").error("Could not bind UDP port %d: %s", port, exc)
-            self.root.after(0, lambda: self._set_status("Port Error", ACCENT_RED))
         except Exception as exc:
-            logging.getLogger("GUI").error("Server error: %s", exc)
-            self.root.after(0, lambda: self._set_status("Error", ACCENT_RED))
+            import traceback
+
+            error_msg = f"Server error: {exc}"
+            logging.getLogger("GUI").error("Server error: %s\n%s", exc, traceback.format_exc())
         finally:
             if udp_server is not None:
                 try:
@@ -724,19 +727,23 @@ class GamepadServerGUI:
                 except Exception:
                     pass
             self._active_processor = None
-            self.root.after(0, self._on_worker_stopped)
+            self.root.after(0, lambda err=error_msg: self._on_worker_stopped(err))
 
     def _stop_server(self) -> None:
         self._stop_event.set()
         self._set_status("Stopping...", ACCENT_AMBER)
 
-    def _on_worker_stopped(self) -> None:
+    def _on_worker_stopped(self, error_msg: str | None = None) -> None:
         self._running = False
         self._toggle_btn.config(
             text="▶  Start Server", bg=ACCENT_GREEN, fg="#06140D", activebackground="#24C27B"
         )
-        self._set_status("Stopped", FG_MUTED)
-        self._client_label.config(text="Client: Not connected yet", fg=FG_MUTED)
+        if error_msg:
+            self._set_status("Error", ACCENT_RED)
+            self._client_label.config(text=f"ERROR: {error_msg}", fg=ACCENT_RED)
+        else:
+            self._set_status("Stopped", FG_MUTED)
+            self._client_label.config(text="Client: Not connected yet", fg=FG_MUTED)
         self._reset_badges()
 
     def _reset_badges(self) -> None:

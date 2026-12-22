@@ -216,6 +216,12 @@ class UDPGamepadServer:
         except OSError:
             pass
         sock.bind((self.host, self.port))
+        # On Windows, disable ICMP Port Unreachable -> WSAECONNRESET (10054) errors on UDP sockets.
+        if hasattr(socket, "SIO_UDP_CONNRESET"):
+            try:
+                sock.ioctl(socket.SIO_UDP_CONNRESET, False)  # type: ignore[attr-defined]
+            except OSError:
+                pass
         sock.setblocking(False)
         self._sock = sock
         self._selector.register(sock, selectors.EVENT_READ)
