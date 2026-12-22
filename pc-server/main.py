@@ -100,7 +100,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
+    raw_argv = sys.argv[1:] if argv is None else argv
+    if not raw_argv:
+        try:
+            from gui import launch_gui
+
+            return launch_gui()
+        except Exception as exc:
+            logging.basicConfig(
+                level=logging.INFO,
+                format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+            )
+            logging.getLogger("GamepadServer").warning(
+                "GUI unavailable (%s); falling back to CLI mode.", exc
+            )
+
+    args = parse_args(raw_argv)
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",

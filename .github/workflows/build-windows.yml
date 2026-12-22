@@ -50,10 +50,10 @@ jobs:
           python tools/latency_probe.py --self-test --count 25
           pytest -v
 
-      - name: Build GamepadServer.exe with PyInstaller
+      - name: Build GamepadServer.exe with PyInstaller (GUI --noconsole)
         run: |
           Push-Location pc-server
-          pyinstaller --onefile --clean --noconfirm `
+          pyinstaller --onefile --noconsole --clean --noconfirm `
             --name GamepadServer `
             --paths "." `
             --paths ".." `
@@ -62,12 +62,17 @@ jobs:
             --hidden-import=gamepad_bridge `
             --hidden-import=server `
             --hidden-import=ble_transport `
+            --hidden-import=usb_bridge_helper `
+            --hidden-import=gui `
             --collect-all=vgamepad `
             main.py
           Pop-Location
 
-      - name: Verify executable dry-run CLI help
-        run: ./pc-server/dist/GamepadServer.exe --help
+      - name: Verify executable artifact exists
+        run: |
+          $exe = Get-Item ./pc-server/dist/GamepadServer.exe
+          if ($exe.Length -lt 1000000) { throw "Executable unexpectedly small: $($exe.Length)" }
+          Write-Host "Built GamepadServer.exe ($($exe.Length) bytes)"
 
       - name: Upload GamepadServer.exe artifact
         uses: actions/upload-artifact@v4

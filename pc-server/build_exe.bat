@@ -10,7 +10,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-pyinstaller --onefile --clean --noconfirm ^
+pyinstaller --onefile --noconsole --clean --noconfirm ^
     --name GamepadServer ^
     --paths "." ^
     --paths ".." ^
@@ -19,6 +19,8 @@ pyinstaller --onefile --clean --noconfirm ^
     --hidden-import=gamepad_bridge ^
     --hidden-import=server ^
     --hidden-import=ble_transport ^
+    --hidden-import=usb_bridge_helper ^
+    --hidden-import=gui ^
     --collect-all=vgamepad ^
     main.py
 
