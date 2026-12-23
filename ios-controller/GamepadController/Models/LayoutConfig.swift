@@ -208,12 +208,19 @@ final class LayoutStore: ObservableObject {
     }
 
     func loadProfile(_ profile: SavedLayoutProfile) {
+        loadProfile(byID: profile.id)
+    }
+
+    func loadProfile(byID id: UUID) {
+        updateActiveProfile()
+        guard let target = savedProfiles.first(where: { $0.id == id }) else { return }
         suppressSave = true
-        activeProfileID = profile.id
-        items = Self.reconcile(profile.items)
+        activeProfileID = target.id
+        items = Self.reconcile(target.items)
         suppressSave = false
         save()
         saveProfiles()
+        objectWillChange.send()
     }
 
     func updateActiveProfile() {

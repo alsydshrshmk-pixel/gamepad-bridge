@@ -169,9 +169,10 @@ final class HapticEngine {
                 value: intensity,
                 relativeTime: 0
             )
+            // hapticSharpnessControl is additive relative to the event's base sharpness (0.5).
             let shpParam = CHHapticDynamicParameter(
                 parameterID: .hapticSharpnessControl,
-                value: sharpness,
+                value: max(-0.5, min(0.5, sharpness - 0.5)),
                 relativeTime: 0
             )
             do {
@@ -185,11 +186,13 @@ final class HapticEngine {
 
         do {
             try engine.start()
+            // Always start base continuous event at intensity=1.0, sharpness=0.5 so subsequent
+            // multiplicative intensityControl & additive sharpnessControl span the full range.
             let event = CHHapticEvent(
                 eventType: .hapticContinuous,
                 parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: intensity),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: sharpness),
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.5),
                 ],
                 relativeTime: 0,
                 duration: 30.0
@@ -197,6 +200,17 @@ final class HapticEngine {
             let pattern = try CHHapticPattern(events: [event], parameters: [])
             let player = try engine.makeAdvancedPlayer(with: pattern)
             player.loopEnabled = true
+            let initInt = CHHapticDynamicParameter(
+                parameterID: .hapticIntensityControl,
+                value: intensity,
+                relativeTime: 0
+            )
+            let initShp = CHHapticDynamicParameter(
+                parameterID: .hapticSharpnessControl,
+                value: max(-0.5, min(0.5, sharpness - 0.5)),
+                relativeTime: 0
+            )
+            try player.sendParameters([initInt, initShp], atTime: 0)
             try player.start(atTime: 0)
             rumblePlayer = player
             isRumbleActive = true

@@ -42,7 +42,7 @@ struct EditLayoutInspectorView: View {
                         Divider()
                         ForEach(layoutStore.savedProfiles) { profile in
                             Button {
-                                layoutStore.loadProfile(profile)
+                                layoutStore.loadProfile(byID: profile.id)
                                 HapticEngine.shared.selection()
                             } label: {
                                 if layoutStore.activeProfileID == profile.id {
