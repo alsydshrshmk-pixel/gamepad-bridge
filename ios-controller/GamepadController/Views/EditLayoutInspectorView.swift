@@ -5,41 +5,114 @@ struct EditLayoutInspectorView: View {
     @Binding var selectedControl: ControlID
     let onSaveDone: () -> Void
 
+    @State private var showSaveAsAlert = false
+    @State private var newProfileName = ""
+    @State private var showRenameAlert = false
+    @State private var renameProfileText = ""
+
     var body: some View {
         let item = layoutStore.item(for: selectedControl)
         VStack(spacing: 8) {
-            // Top row: presets + snap-to-grid + reset + save/done
-            HStack(spacing: 8) {
+            // Top row: Saved game profiles + presets + snap-to-grid + reset + save/done
+            HStack(spacing: 6) {
+                Menu {
+                    Button {
+                        newProfileName = ""
+                        showSaveAsAlert = true
+                    } label: {
+                        Label("Save Current As New Game…", systemImage: "plus.circle")
+                    }
+
+                    if let active = layoutStore.activeProfile {
+                        Button {
+                            renameProfileText = active.name
+                            showRenameAlert = true
+                        } label: {
+                            Label("Rename \"\(active.name)\"", systemImage: "pencil")
+                        }
+                        Button(role: .destructive) {
+                            layoutStore.deleteProfile(active.id)
+                            HapticEngine.shared.impact(.medium)
+                        } label: {
+                            Label("Delete \"\(active.name)\"", systemImage: "trash")
+                        }
+                    }
+
+                    if !layoutStore.savedProfiles.isEmpty {
+                        Divider()
+                        ForEach(layoutStore.savedProfiles) { profile in
+                            Button {
+                                layoutStore.loadProfile(profile)
+                                HapticEngine.shared.selection()
+                            } label: {
+                                if layoutStore.activeProfileID == profile.id {
+                                    Label(profile.name, systemImage: "checkmark")
+                                } else {
+                                    Text(profile.name)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 10))
+                        Text(layoutStore.activeProfile?.name ?? "Saves")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 8))
+                    }
+                    .foregroundColor(layoutStore.activeProfile != nil ? .black : .white.opacity(0.9))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule().fill(
+                            layoutStore.activeProfile != nil
+                                ? HUDTheme.accentAmber
+                                : Color.white.opacity(0.14)
+                        )
+                    )
+                }
+
                 ForEach(LayoutPreset.allCases) { preset in
                     Button {
                         layoutStore.applyPreset(preset)
                         HapticEngine.shared.selection()
                     } label: {
                         Text(preset.rawValue)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundColor(layoutStore.activePreset == preset ? .black : .white.opacity(0.86))
-                            .padding(.horizontal, 10)
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundColor(
+                                layoutStore.activeProfileID == nil && layoutStore.activePreset == preset
+                                    ? .black
+                                    : .white.opacity(0.86)
+                            )
+                            .padding(.horizontal, 9)
                             .padding(.vertical, 5)
                             .background(
-                                Capsule().fill(layoutStore.activePreset == preset ? HUDTheme.accentCyan : Color.white.opacity(0.10))
+                                Capsule().fill(
+                                    layoutStore.activeProfileID == nil && layoutStore.activePreset == preset
+                                        ? HUDTheme.accentCyan
+                                        : Color.white.opacity(0.10)
+                                )
                             )
                     }
                     .buttonStyle(.plain)
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
 
                 Button {
                     layoutStore.snapToGrid.toggle()
                     HapticEngine.shared.selection()
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         Image(systemName: "grid")
                         Text("Snap")
                     }
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundColor(layoutStore.snapToGrid ? HUDTheme.accentCyan : .white.opacity(0.75))
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(
                         Capsule()
@@ -54,16 +127,16 @@ struct EditLayoutInspectorView: View {
                     HapticEngine.shared.impact(.medium)
                 } label: {
                     Text("Reset")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundColor(HUDTheme.accentCoral)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 9)
                         .padding(.vertical, 5)
                         .background(Capsule().fill(HUDTheme.accentCoral.opacity(0.14)))
                 }
                 .buttonStyle(.plain)
 
                 Button(action: onSaveDone) {
-                    Text("Save / Done")
+                    Text("Done")
                         .font(.system(size: 11, weight: .bold, design: .rounded))
                         .foregroundColor(.black)
                         .padding(.horizontal, 12)
@@ -161,6 +234,29 @@ struct EditLayoutInspectorView: View {
                 .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.18), lineWidth: 1))
         )
         .shadow(color: .black.opacity(0.55), radius: 18, y: 6)
+        .alert("Save Layout for Game", isPresented: $showSaveAsAlert) {
+            TextField("e.g. FIFA, PUBG, GTA", text: $newProfileName)
+            Button("Save") {
+                if layoutStore.saveProfileAs(name: newProfileName) != nil {
+                    HapticEngine.shared.impact(.light)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Enter a game name to save the current button positions, sizes, and opacity.")
+        }
+        .alert("Rename Layout", isPresented: $showRenameAlert) {
+            TextField("Game name", text: $renameProfileText)
+            Button("Rename") {
+                if let activeID = layoutStore.activeProfileID {
+                    layoutStore.renameProfile(activeID, to: renameProfileText)
+                    HapticEngine.shared.selection()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Enter a new name for this saved layout.")
+        }
     }
 
     private func nudgeButton(_ icon: String, dx: Double, dy: Double) -> some View {

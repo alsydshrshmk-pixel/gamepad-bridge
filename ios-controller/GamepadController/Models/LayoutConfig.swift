@@ -94,6 +94,20 @@ struct ControlLayoutItem: Codable, Equatable, Identifiable {
     }
 }
 
+struct SavedLayoutProfile: Codable, Equatable, Identifiable {
+    var id: UUID
+    var name: String
+    var items: [ControlLayoutItem]
+    var updatedAt: Date
+
+    init(id: UUID = UUID(), name: String, items: [ControlLayoutItem], updatedAt: Date = Date()) {
+        self.id = id
+        self.name = name
+        self.items = items.map { $0.clampedCopy() }
+        self.updatedAt = updatedAt
+    }
+}
+
 final class LayoutStore: ObservableObject {
     @Published var items: [ControlLayoutItem] {
         didSet {
@@ -102,9 +116,13 @@ final class LayoutStore: ObservableObject {
     }
     @Published var activePreset: LayoutPreset = .standard
     @Published var snapToGrid: Bool = true
+    @Published var savedProfiles: [SavedLayoutProfile] = []
+    @Published var activeProfileID: UUID?
 
     private let storageKey = "GamepadController.layout.v1"
     private let presetKey = "GamepadController.preset.v1"
+    private let profilesKey = "GamepadController.profiles.v1"
+    private let activeProfileKey = "GamepadController.activeProfile.v1"
     private var suppressSave = false
 
     init() {
@@ -119,6 +137,24 @@ final class LayoutStore: ObservableObject {
         } else {
             self.items = Self.presetItems(for: .standard)
         }
+        if let profData = UserDefaults.standard.data(forKey: profilesKey),
+           let decodedProfiles = try? JSONDecoder().decode([SavedLayoutProfile].self, from: profData) {
+            self.savedProfiles = decodedProfiles.map { profile in
+                var copy = profile
+                copy.items = Self.reconcile(profile.items)
+                return copy
+            }
+        }
+        if let idStr = UserDefaults.standard.string(forKey: activeProfileKey),
+           let uuid = UUID(uuidString: idStr),
+           self.savedProfiles.contains(where: { $0.id == uuid }) {
+            self.activeProfileID = uuid
+        }
+    }
+
+    var activeProfile: SavedLayoutProfile? {
+        guard let id = activeProfileID else { return nil }
+        return savedProfiles.first(where: { $0.id == id })
     }
 
     func item(for id: ControlID) -> ControlLayoutItem {
@@ -148,6 +184,7 @@ final class LayoutStore: ObservableObject {
     func applyPreset(_ preset: LayoutPreset) {
         suppressSave = true
         activePreset = preset
+        activeProfileID = nil
         items = Self.presetItems(for: preset)
         suppressSave = false
         save()
@@ -157,6 +194,65 @@ final class LayoutStore: ObservableObject {
         applyPreset(activePreset)
     }
 
+    @discardableResult
+    func saveProfileAs(name: String) -> SavedLayoutProfile? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let clamped = items.map { $0.clampedCopy() }
+        let profile = SavedLayoutProfile(name: trimmed, items: clamped, updatedAt: Date())
+        savedProfiles.append(profile)
+        activeProfileID = profile.id
+        saveProfiles()
+        save()
+        return profile
+    }
+
+    func loadProfile(_ profile: SavedLayoutProfile) {
+        suppressSave = true
+        activeProfileID = profile.id
+        items = Self.reconcile(profile.items)
+        suppressSave = false
+        save()
+        saveProfiles()
+    }
+
+    func updateActiveProfile() {
+        guard let id = activeProfileID,
+              let idx = savedProfiles.firstIndex(where: { $0.id == id }) else { return }
+        savedProfiles[idx].items = items.map { $0.clampedCopy() }
+        savedProfiles[idx].updatedAt = Date()
+        saveProfiles()
+    }
+
+    func renameProfile(_ id: UUID, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = savedProfiles.firstIndex(where: { $0.id == id }) else { return }
+        savedProfiles[idx].name = trimmed
+        savedProfiles[idx].updatedAt = Date()
+        saveProfiles()
+    }
+
+    func deleteProfile(_ id: UUID) {
+        savedProfiles.removeAll(where: { $0.id == id })
+        if activeProfileID == id {
+            activeProfileID = nil
+            UserDefaults.standard.removeObject(forKey: activeProfileKey)
+        }
+        saveProfiles()
+    }
+
+    func saveProfiles() {
+        if let data = try? JSONEncoder().encode(savedProfiles) {
+            UserDefaults.standard.set(data, forKey: profilesKey)
+        }
+        if let activeID = activeProfileID {
+            UserDefaults.standard.set(activeID.uuidString, forKey: activeProfileKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: activeProfileKey)
+        }
+    }
+
     func save() {
         guard !suppressSave else { return }
         let clamped = items.map { $0.clampedCopy() }
@@ -164,6 +260,12 @@ final class LayoutStore: ObservableObject {
             UserDefaults.standard.set(data, forKey: storageKey)
         }
         UserDefaults.standard.set(activePreset.rawValue, forKey: presetKey)
+        if let id = activeProfileID,
+           let idx = savedProfiles.firstIndex(where: { $0.id == id }) {
+            savedProfiles[idx].items = clamped
+            savedProfiles[idx].updatedAt = Date()
+            saveProfiles()
+        }
     }
 
     private static func reconcile(_ decoded: [ControlLayoutItem]) -> [ControlLayoutItem] {
