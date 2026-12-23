@@ -24,6 +24,12 @@ final class AppSettings: ObservableObject {
     @Published var hapticsEnabled: Bool {
         didSet { defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled) }
     }
+    @Published var rumbleEnabled: Bool {
+        didSet { defaults.set(rumbleEnabled, forKey: Keys.rumbleEnabled) }
+    }
+    @Published var rumbleIntensity: Double {
+        didSet { defaults.set(rumbleIntensity, forKey: Keys.rumbleIntensity) }
+    }
     @Published var jsonDebugEnabled: Bool {
         didSet { defaults.set(jsonDebugEnabled, forKey: Keys.jsonDebugEnabled) }
     }
@@ -42,6 +48,8 @@ final class AppSettings: ObservableObject {
         static let useBroadcastDiscovery = "GamepadController.useBroadcastDiscovery"
         static let usePlayStationLabels = "GamepadController.usePlayStationLabels"
         static let hapticsEnabled = "GamepadController.hapticsEnabled"
+        static let rumbleEnabled = "GamepadController.rumbleEnabled"
+        static let rumbleIntensity = "GamepadController.rumbleIntensity"
         static let jsonDebugEnabled = "GamepadController.jsonDebugEnabled"
         static let localDeadzone = "GamepadController.localDeadzone"
         static let bleMaxHz = "GamepadController.bleMaxHz"
@@ -57,6 +65,8 @@ final class AppSettings: ObservableObject {
         self.useBroadcastDiscovery = defaults.bool(forKey: Keys.useBroadcastDiscovery)
         self.usePlayStationLabels = defaults.bool(forKey: Keys.usePlayStationLabels)
         self.hapticsEnabled = defaults.object(forKey: Keys.hapticsEnabled) as? Bool ?? true
+        self.rumbleEnabled = defaults.object(forKey: Keys.rumbleEnabled) as? Bool ?? true
+        self.rumbleIntensity = defaults.object(forKey: Keys.rumbleIntensity) as? Double ?? 1.0
         self.jsonDebugEnabled = defaults.bool(forKey: Keys.jsonDebugEnabled)
         self.localDeadzone = defaults.object(forKey: Keys.localDeadzone) as? Double ?? 0.05
         self.bleMaxHz = defaults.object(forKey: Keys.bleMaxHz) as? Double ?? 60.0

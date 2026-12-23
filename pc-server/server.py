@@ -280,6 +280,29 @@ class UDPGamepadServer:
         self.processor.check_watchdog()
         return processed
 
+    def send_rumble(self, large_motor: int, small_motor: int) -> bool:
+        """Immediately send a dual-motor RUMBLE packet to the active UDP client."""
+        sock = self._sock
+        addr = self._last_client
+        if sock is None or addr is None:
+            return False
+        lm = max(0, min(255, int(large_motor)))
+        sm = max(0, min(255, int(small_motor)))
+        pkt = GamepadPacket(
+            sequence=0,
+            timestamp_us=0,
+            left_trigger=lm,
+            right_trigger=sm,
+            packet_type=PacketType.RUMBLE,
+            transport=self.transport_mode,
+        )
+        try:
+            sock.sendto(pkt.to_binary(), addr)
+            return True
+        except OSError as exc:
+            logger.debug("Failed to send rumble packet to %s: %s", addr, exc)
+            return False
+
     def run_forever(self) -> None:
         self.start()
         try:

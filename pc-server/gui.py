@@ -812,9 +812,19 @@ class GamepadServerGUI:
         self._refresh_network_info()
 
         dry_run = self._dry_run_var.get()
+        self._active_udp_server: UDPGamepadServer | None = None
+
+        def _on_rumble(large_motor: int, small_motor: int) -> None:
+            srv = getattr(self, "_active_udp_server", None)
+            if srv is not None:
+                srv.send_rumble(large_motor, small_motor)
 
         try:
-            sink = create_gamepad_sink(deadzone=float(self._deadzone_var.get()), dry_run=dry_run)
+            sink = create_gamepad_sink(
+                deadzone=float(self._deadzone_var.get()),
+                dry_run=dry_run,
+                on_rumble=_on_rumble,
+            )
         except ViGEmUnavailableError as exc:
             self._append_log(f"[ERROR] {exc}")
             self._append_log(
@@ -881,6 +891,7 @@ class GamepadServerGUI:
                 port=port,
                 transport_mode=mode,
             )
+            self._active_udp_server = udp_server
             self._active_processor = udp_server.processor
             udp_server.start()
             while not self._stop_event.is_set():
@@ -896,6 +907,7 @@ class GamepadServerGUI:
             error_msg = f"Server error: {exc}"
             logging.getLogger("GUI").error("Server error: %s\n%s", exc, traceback.format_exc())
         finally:
+            self._active_udp_server = None
             if udp_server is not None:
                 try:
                     udp_server.stop()

@@ -30,6 +30,7 @@ protocol GamepadTransport: AnyObject {
     var mode: TransportMode { get }
     var onStateChange: ((TransportConnectionState) -> Void)? { get set }
     var onRTTUpdate: ((Double) -> Void)? { get set }
+    var onRumbleUpdate: ((UInt8, UInt8) -> Void)? { get set }
 
     func connect()
     func disconnect(sendNeutral: Bool)
@@ -106,8 +107,11 @@ final class TransportManager: ObservableObject {
                 self.connectionState = state
                 if case .error(let msg) = state {
                     self.lastError = msg
+                    HapticEngine.shared.stopRumble()
                 } else if state.isActive {
                     self.lastError = nil
+                } else if state == .disconnected {
+                    HapticEngine.shared.stopRumble()
                 }
             }
         }
@@ -121,6 +125,10 @@ final class TransportManager: ObservableObject {
                     self.rttMs = ms
                 }
             }
+        }
+
+        transport.onRumbleUpdate = { large, small in
+            HapticEngine.shared.updateRumble(large: large, small: small)
         }
 
         activeTransport = transport
@@ -214,6 +222,7 @@ final class TransportManager: ObservableObject {
 
     private func teardownInternal(sendNeutral: Bool) {
         stopPingLoop()
+        HapticEngine.shared.stopRumble()
         if let existing = activeTransport {
             if sendNeutral {
                 let resetPkt = GamepadPacket.neutral(
@@ -226,6 +235,7 @@ final class TransportManager: ObservableObject {
             }
             existing.onStateChange = nil
             existing.onRTTUpdate = nil
+            existing.onRumbleUpdate = nil
             existing.disconnect(sendNeutral: false)
             activeTransport = nil
         }

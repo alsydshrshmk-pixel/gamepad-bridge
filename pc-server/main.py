@@ -133,8 +133,19 @@ def main(argv: list[str] | None = None) -> int:
     logger = logging.getLogger("GamepadServer")
     mode = TransportMode.from_name(args.transport)
 
+    active_udp: list[UDPGamepadServer | None] = [None]
+
+    def _on_rumble(large_motor: int, small_motor: int) -> None:
+        srv = active_udp[0]
+        if srv is not None:
+            srv.send_rumble(large_motor, small_motor)
+
     try:
-        sink = create_gamepad_sink(deadzone=args.deadzone, dry_run=args.test_dry_run)
+        sink = create_gamepad_sink(
+            deadzone=args.deadzone,
+            dry_run=args.test_dry_run,
+            on_rumble=_on_rumble,
+        )
     except ViGEmUnavailableError as exc:
         logger.error("%s", exc)
         logger.error("Tip: Re-run with --test-dry-run to test networking without ViGEmBus.")
@@ -166,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
         timeout_seconds=args.timeout,
         json_debug=args.json_debug,
     )
+    active_udp[0] = server
     try:
         server.run_forever()
     except OSError as exc:

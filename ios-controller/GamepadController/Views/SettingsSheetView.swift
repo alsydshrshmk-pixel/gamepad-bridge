@@ -168,10 +168,35 @@ struct SettingsSheetView: View {
 
                 Section("Controls & Feedback") {
                     Toggle("PlayStation Labels (× ○ □ △)", isOn: $settings.usePlayStationLabels)
-                    Toggle("Haptic Feedback", isOn: $settings.hapticsEnabled)
+                    Toggle("Button Tap Haptics", isOn: $settings.hapticsEnabled)
                         .onChange(of: settings.hapticsEnabled) { enabled in
                             HapticEngine.shared.isEnabled = enabled
                         }
+                    Toggle("Game Rumble (CoreHaptics)", isOn: $settings.rumbleEnabled)
+                        .onChange(of: settings.rumbleEnabled) { enabled in
+                            HapticEngine.shared.rumbleEnabled = enabled
+                        }
+                    if settings.rumbleEnabled {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Rumble Strength")
+                                Spacer()
+                                Text(String(format: "%.0f%%", settings.rumbleIntensity * 100))
+                                    .font(.system(.body, design: .monospaced))
+                                    .foregroundColor(.cyan)
+                            }
+                            Slider(value: $settings.rumbleIntensity, in: 0.2...1.5, step: 0.05)
+                                .tint(.cyan)
+                                .onChange(of: settings.rumbleIntensity) { val in
+                                    HapticEngine.shared.rumbleIntensity = val
+                                }
+                        }
+                        Button {
+                            HapticEngine.shared.testRumble()
+                        } label: {
+                            Label("Test Rumble Vibration", systemImage: "iphone.radiowaves.left.and.right")
+                        }
+                    }
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("Local Stick Deadzone")
@@ -211,6 +236,8 @@ struct SettingsSheetView: View {
                 portText = String(settings.udpPort)
                 detectedUSB = NetworkInfoHelper.detectedUSBTetherGateway()
                 HapticEngine.shared.isEnabled = settings.hapticsEnabled
+                HapticEngine.shared.rumbleEnabled = settings.rumbleEnabled
+                HapticEngine.shared.rumbleIntensity = settings.rumbleIntensity
             }
         }
         .preferredColorScheme(.dark)

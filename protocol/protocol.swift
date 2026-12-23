@@ -67,6 +67,7 @@ public enum PacketType: UInt8, Codable, Sendable {
     case pong = 0x03
     case reset = 0x04
     case hello = 0x05
+    case rumble = 0x06
 
     public var wireName: String {
         switch self {
@@ -75,6 +76,7 @@ public enum PacketType: UInt8, Codable, Sendable {
         case .pong: return "pong"
         case .reset: return "reset"
         case .hello: return "hello"
+        case .rumble: return "rumble"
         }
     }
 }

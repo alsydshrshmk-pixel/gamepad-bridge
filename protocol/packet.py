@@ -108,6 +108,7 @@ class PacketType(IntEnum):
     PONG = 0x03
     RESET = 0x04
     HELLO = 0x05
+    RUMBLE = 0x06  # left_trigger=large_motor (0..255), right_trigger=small_motor (0..255)
 
     @property
     def wire_name(self) -> str:

@@ -31,6 +31,7 @@ final class UDPTransport: GamepadTransport {
 
     var onStateChange: ((TransportConnectionState) -> Void)?
     var onRTTUpdate: ((Double) -> Void)?
+    var onRumbleUpdate: ((UInt8, UInt8) -> Void)?
 
     init(mode: TransportMode, host: String, port: UInt16, allowBroadcast: Bool = false) {
         self.mode = mode
@@ -128,18 +129,22 @@ final class UDPTransport: GamepadTransport {
         guard !isStopped else { return }
         conn.receiveMessage { [weak self] data, _, _, error in
             guard let self = self, !self.isStopped else { return }
-            if let data = data, let decoded = GamepadPacket.decodeAny(data), decoded.packetType == .pong {
-                let nowNs = DispatchTime.now().uptimeNanoseconds
-                self.lastPongNs = nowNs
-                if !self.hasReceivedPong {
-                    self.hasReceivedPong = true
-                    self.onStateChange?(.connected)
-                }
-                let nowUs = nowNs / 1_000
-                if nowUs >= decoded.timestampUs {
-                    let rttMs = Double(nowUs - decoded.timestampUs) / 1000.0
-                    if rttMs >= 0 && rttMs < 5000 {
-                        self.onRTTUpdate?(rttMs)
+            if let data = data, let decoded = GamepadPacket.decodeAny(data) {
+                if decoded.packetType == .rumble {
+                    self.onRumbleUpdate?(decoded.leftTrigger, decoded.rightTrigger)
+                } else if decoded.packetType == .pong {
+                    let nowNs = DispatchTime.now().uptimeNanoseconds
+                    self.lastPongNs = nowNs
+                    if !self.hasReceivedPong {
+                        self.hasReceivedPong = true
+                        self.onStateChange?(.connected)
+                    }
+                    let nowUs = nowNs / 1_000
+                    if nowUs >= decoded.timestampUs {
+                        let rttMs = Double(nowUs - decoded.timestampUs) / 1000.0
+                        if rttMs >= 0 && rttMs < 5000 {
+                            self.onRTTUpdate?(rttMs)
+                        }
                     }
                 }
             }

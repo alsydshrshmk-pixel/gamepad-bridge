@@ -153,3 +153,29 @@ def test_web_gamepad_http_and_state() -> None:
     finally:
         stop_evt.set()
         thread.join(timeout=2.0)
+
+
+def test_udp_rumble_packet_forward() -> None:
+    sink = DryRunGamepadSink(deadzone=0.08, log_changes=False)
+    server = UDPGamepadServer(sink=sink, host="127.0.0.1", port=0, timeout_seconds=0.5)
+    server.start()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+            client.settimeout(1.0)
+            addr = ("127.0.0.1", server.bound_port)
+            hello = GamepadPacket.neutral(sequence=0, packet_type=PacketType.HELLO)
+            client.sendto(hello.to_binary(), addr)
+            server.poll_once(wait_timeout=0.1)
+            # Drain HELLO ack
+            client.recvfrom(2048)
+
+            # Forward a dual-motor rumble command (large=220, small=140)
+            assert server.send_rumble(220, 140) is True
+            raw, _ = client.recvfrom(2048)
+            pkt, is_json = decode_packet(raw)
+            assert not is_json
+            assert pkt.packet_type == PacketType.RUMBLE
+            assert pkt.left_trigger == 220
+            assert pkt.right_trigger == 140
+    finally:
+        server.stop()

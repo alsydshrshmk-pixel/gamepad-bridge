@@ -8,6 +8,7 @@ final class BLETransport: NSObject, GamepadTransport {
 
     var onStateChange: ((TransportConnectionState) -> Void)?
     var onRTTUpdate: ((Double) -> Void)?
+    var onRumbleUpdate: ((UInt8, UInt8) -> Void)?
 
     private let queue = DispatchQueue(label: "com.gamepadbridge.ble", qos: .userInteractive)
     private let serviceUUID = CBUUID(string: GamepadProtocolConstants.bleServiceUUID)
@@ -162,6 +163,11 @@ extension BLETransport: CBPeripheralManagerDelegate {
 
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
         for req in requests {
+            if let value = req.value,
+               let decoded = GamepadPacket.decodeAny(value),
+               decoded.packetType == .rumble {
+                onRumbleUpdate?(decoded.leftTrigger, decoded.rightTrigger)
+            }
             peripheral.respond(to: req, withResult: .success)
         }
     }

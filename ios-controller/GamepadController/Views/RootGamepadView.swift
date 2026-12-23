@@ -115,23 +115,30 @@ struct RootGamepadView: View {
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
             HapticEngine.shared.isEnabled = settings.hapticsEnabled
+            HapticEngine.shared.rumbleEnabled = settings.rumbleEnabled
+            HapticEngine.shared.rumbleIntensity = settings.rumbleIntensity
+            HapticEngine.shared.prepare()
             transport.connect(using: settings)
         }
         .onDisappear {
+            HapticEngine.shared.stopRumble()
             resetInputsAndNotify()
             UIApplication.shared.isIdleTimerDisabled = false
         }
         .onChange(of: scenePhase) { newPhase in
             if newPhase != .active {
+                HapticEngine.shared.stopRumble()
                 resetInputsAndNotify()
                 transport.disconnect(sendNeutral: true)
             } else {
                 UIApplication.shared.isIdleTimerDisabled = true
+                HapticEngine.shared.prepare()
                 transport.connect(using: settings)
             }
         }
         .onChange(of: transport.connectionState) { state in
             if !state.isActive {
+                HapticEngine.shared.stopRumble()
                 resetInputsAndNotify()
             }
         }
@@ -142,6 +149,7 @@ struct RootGamepadView: View {
         if !controllerState.isNeutral {
             controllerState.reset()
         }
+        HapticEngine.shared.stopRumble()
         transport.sendNeutralReset()
     }
 }

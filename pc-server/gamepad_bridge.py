@@ -1,9 +1,10 @@
-"""Virtual Xbox 360 gamepad abstraction backed by vgamepad/ViGEmBus with dry-run support."""
+"""Virtual Xbox 360 gamepad abstraction backed by vgamepad/ViGEmBus with rumble & dry-run."""
 
 from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable
 from typing import Protocol
 
 from protocol import ButtonFlag, GamepadPacket
@@ -25,7 +26,6 @@ def apply_radial_deadzone(x: int, y: int, deadzone: float) -> tuple[int, int]:
     magnitude = math.hypot(nx, ny)
     if magnitude <= dz:
         return 0, 0
-    # Rescale so output ramps smoothly from 0 at the deadzone edge to 1 at full tilt.
     clamped_mag = min(1.0, magnitude)
     scaled_mag = (clamped_mag - dz) / (1.0 - dz)
     scale = scaled_mag / magnitude
@@ -37,9 +37,7 @@ def apply_radial_deadzone(x: int, y: int, deadzone: float) -> tuple[int, int]:
 def apply_trigger_deadzone(value: int, deadzone: float) -> int:
     """Apply linear deadzone to an 8-bit trigger (0..255)."""
     threshold = int(round(max(0.0, min(0.5, deadzone)) * 255.0))
-    if value <= threshold:
-        return 0
-    if threshold >= 255:
+    if value <= threshold or threshold >= 255:
         return 0
     return max(0, min(255, round((value - threshold) * 255.0 / (255 - threshold))))
 
@@ -55,12 +53,26 @@ class GamepadSink(Protocol):
 class DryRunGamepadSink:
     """No-op logging sink used with --test-dry-run or when testing off Windows."""
 
-    def __init__(self, deadzone: float = 0.08, log_changes: bool = True) -> None:
+    def __init__(
+        self,
+        deadzone: float = 0.08,
+        log_changes: bool = True,
+        on_rumble: Callable[[int, int], None] | None = None,
+    ) -> None:
         self.deadzone = max(0.0, min(0.5, deadzone))
         self.log_changes = log_changes
+        self.on_rumble = on_rumble
         self.last_state: tuple[int, int, int, int, int, int, int] | None = None
+        self.last_rumble: tuple[int, int] = (0, 0)
         self.applied_count = 0
         self.reset_count = 0
+
+    def emit_rumble(self, large_motor: int, small_motor: int) -> None:
+        lm = max(0, min(255, int(large_motor)))
+        sm = max(0, min(255, int(small_motor)))
+        self.last_rumble = (lm, sm)
+        if self.on_rumble is not None:
+            self.on_rumble(lm, sm)
 
     def apply(self, packet: GamepadPacket) -> None:
         lx, ly = apply_radial_deadzone(packet.left_stick_x, packet.left_stick_y, self.deadzone)
@@ -94,10 +106,16 @@ class DryRunGamepadSink:
 
 
 class VX360GamepadSink:
-    """Real Windows virtual Xbox 360 controller via vgamepad + ViGEmBus."""
+    """Real Windows virtual Xbox 360 controller via vgamepad + ViGEmBus with rumble feedback."""
 
-    def __init__(self, deadzone: float = 0.08) -> None:
+    def __init__(
+        self,
+        deadzone: float = 0.08,
+        on_rumble: Callable[[int, int], None] | None = None,
+    ) -> None:
         self.deadzone = max(0.0, min(0.5, deadzone))
+        self.on_rumble = on_rumble
+        self.last_rumble: tuple[int, int] = (0, 0)
         try:
             import vgamepad as vg  # type: ignore[import-not-found]
         except ImportError as exc:
@@ -135,7 +153,39 @@ class VX360GamepadSink:
             (ButtonFlag.Y, vg.XUSB_BUTTON.XUSB_GAMEPAD_Y),
         ]
         self._last_buttons = 0
-        logger.info("Initialized virtual Xbox 360 controller (ViGEmBus).")
+        self._register_rumble_callback()
+        logger.info("Initialized virtual Xbox 360 controller (ViGEmBus + Rumble).")
+
+    def _register_rumble_callback(self) -> None:
+        if not hasattr(self._pad, "register_notification"):
+            logger.debug("vgamepad version does not expose register_notification.")
+            return
+        try:
+            self._pad.register_notification(callback_function=self._on_vigem_notification)
+        except Exception as exc:
+            logger.warning("Could not register ViGEmBus rumble callback: %s", exc)
+
+    def _on_vigem_notification(
+        self,
+        _client: object,
+        _target: object,
+        large_motor: int,
+        small_motor: int,
+        _led_number: int,
+        _user_data: object,
+    ) -> None:
+        lm = max(0, min(255, int(large_motor)))
+        sm = max(0, min(255, int(small_motor)))
+        pair = (lm, sm)
+        if pair == self.last_rumble:
+            return
+        self.last_rumble = pair
+        cb = self.on_rumble
+        if cb is not None:
+            try:
+                cb(lm, sm)
+            except Exception:
+                logger.debug("Rumble callback error", exc_info=True)
 
     def apply(self, packet: GamepadPacket) -> None:
         buttons = packet.buttons
@@ -167,14 +217,23 @@ class VX360GamepadSink:
 
     def close(self) -> None:
         try:
+            if hasattr(self._pad, "unregister_notification"):
+                self._pad.unregister_notification()
+        except Exception:
+            pass
+        try:
             self.reset()
         except Exception:
             logger.exception("Error while resetting virtual Xbox 360 gamepad on close")
 
 
-def create_gamepad_sink(deadzone: float, dry_run: bool) -> GamepadSink:
+def create_gamepad_sink(
+    deadzone: float,
+    dry_run: bool,
+    on_rumble: Callable[[int, int], None] | None = None,
+) -> GamepadSink:
     """Create either a DryRunGamepadSink or VX360GamepadSink."""
     if dry_run:
         logger.info("Starting in dry-run mode (no ViGEmBus device created).")
-        return DryRunGamepadSink(deadzone=deadzone)
-    return VX360GamepadSink(deadzone=deadzone)
+        return DryRunGamepadSink(deadzone=deadzone, on_rumble=on_rumble)
+    return VX360GamepadSink(deadzone=deadzone, on_rumble=on_rumble)
