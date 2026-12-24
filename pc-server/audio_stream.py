@@ -261,4 +261,3 @@ class AudioUDPServer:
     def _set_status(self, status: str) -> None:
         if self._on_status is not None:
             self._on_status(status)
-            
