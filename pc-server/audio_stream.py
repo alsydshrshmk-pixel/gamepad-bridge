@@ -7,7 +7,6 @@ import queue
 import socket
 import struct
 import threading
-import time
 from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
@@ -25,9 +24,9 @@ AUDIO_ERROR = b"GPA1ER"
 _AUDIO_SAMPLE_BYTES = 2
 _AUDIO_PACKET_BYTES = AUDIO_PACKET_FRAMES * AUDIO_CHANNELS * _AUDIO_SAMPLE_BYTES
 _AUDIO_CAPTURE_BYTES = AUDIO_CAPTURE_FRAMES * AUDIO_CHANNELS * _AUDIO_SAMPLE_BYTES
+_AUDIO_CAPTURE_BLOCKSIZE = AUDIO_CAPTURE_FRAMES * 4
 _AUDIO_MAX_DATAGRAM_BYTES = 1200
-_AUDIO_PACKET_PERIOD = AUDIO_PACKET_FRAMES / AUDIO_SAMPLE_RATE
-_AUDIO_QUEUE_BLOCKS = 8
+_AUDIO_QUEUE_BLOCKS = 16
 _AUDIO_HEADER = struct.Struct("!4sI")
 
 
@@ -158,36 +157,43 @@ class AudioUDPServer:
             speaker = sc.default_speaker()
             loopback = sc.get_microphone(id=str(speaker.name), include_loopback=True)
             logger.info(
-                "Capturing Windows loopback audio at %d Hz stereo.",
+                "Capturing continuous Windows loopback audio at %d Hz stereo.",
                 AUDIO_SAMPLE_RATE,
             )
             streaming_status_sent = False
-            while self._running.is_set() and not self._capture_stop.is_set():
-                samples = np.asarray(
-                    loopback.record(
-                        numframes=AUDIO_CAPTURE_FRAMES,
-                        samplerate=AUDIO_SAMPLE_RATE,
-                        blocksize=AUDIO_CAPTURE_FRAMES,
-                        channels=AUDIO_CHANNELS,
-                    ),
-                    dtype=np.float32,
-                )
-                if samples.shape != (AUDIO_CAPTURE_FRAMES, AUDIO_CHANNELS):
-                    raise RuntimeError(
-                        "WASAPI returned audio with shape "
-                        f"{samples.shape}; expected "
-                        f"({AUDIO_CAPTURE_FRAMES}, {AUDIO_CHANNELS})."
+            with loopback.recorder(
+                samplerate=AUDIO_SAMPLE_RATE,
+                channels=AUDIO_CHANNELS,
+                blocksize=_AUDIO_CAPTURE_BLOCKSIZE,
+            ) as recorder:
+                while self._running.is_set() and not self._capture_stop.is_set():
+                    samples = np.asarray(
+                        recorder.record(numframes=AUDIO_CAPTURE_FRAMES),
+                        dtype=np.float32,
                     )
-                pcm = (np.clip(samples, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
-                if len(pcm) != _AUDIO_CAPTURE_BYTES:
-                    raise RuntimeError(f"Unexpected converted audio block size: {len(pcm)}.")
-                try:
-                    self._capture_queue.put(pcm, timeout=0.1)
-                except queue.Full as exc:
-                    raise RuntimeError("Audio sender queue is full; capture fell behind.") from exc
-                if not streaming_status_sent:
-                    self._set_status("Streaming")
-                    streaming_status_sent = True
+                    if samples.shape != (AUDIO_CAPTURE_FRAMES, AUDIO_CHANNELS):
+                        raise RuntimeError(
+                            "WASAPI returned audio with shape "
+                            f"{samples.shape}; expected "
+                            f"({AUDIO_CAPTURE_FRAMES}, {AUDIO_CHANNELS})."
+                        )
+                    pcm = (np.clip(samples, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+                    if len(pcm) != _AUDIO_CAPTURE_BYTES:
+                        raise RuntimeError(f"Unexpected converted audio block size: {len(pcm)}.")
+                    try:
+                        self._capture_queue.put_nowait(pcm)
+                    except queue.Full:
+                        try:
+                            self._capture_queue.get_nowait()
+                        except queue.Empty:
+                            pass
+                        try:
+                            self._capture_queue.put_nowait(pcm)
+                        except queue.Full:
+                            pass
+                    if not streaming_status_sent:
+                        self._set_status("Streaming")
+                        streaming_status_sent = True
         except Exception as exc:
             if self._capture_stop.is_set() or not self._running.is_set():
                 return
@@ -201,7 +207,6 @@ class AudioUDPServer:
                 self._send_control(AUDIO_ERROR + error_message, client)
 
     def _send_loop(self) -> None:
-        deadline = time.monotonic()
         try:
             while self._running.is_set() and not self._capture_stop.is_set():
                 try:
@@ -213,13 +218,6 @@ class AudioUDPServer:
                 for offset in range(0, len(pcm), _AUDIO_PACKET_BYTES):
                     if self._capture_stop.is_set() or not self._running.is_set():
                         return
-                    delay = deadline - time.monotonic()
-                    if delay > 0 and self._capture_stop.wait(delay):
-                        return
-                    now = time.monotonic()
-                    if now - deadline > _AUDIO_PACKET_PERIOD:
-                        deadline = now
-                    deadline += _AUDIO_PACKET_PERIOD
                     with self._client_lock:
                         client = self._client
                     sock = self._sock

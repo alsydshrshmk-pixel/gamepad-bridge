@@ -18,7 +18,10 @@ final class AudioStreamService: ObservableObject {
         label: "com.gamepadbridge.audio.receive",
         qos: .userInitiated
     )
-    private let audioQueue = DispatchQueue(label: "com.gamepadbridge.audio.playback", qos: .userInitiated)
+    private let audioQueue = DispatchQueue(
+        label: "com.gamepadbridge.audio.playback",
+        qos: .userInitiated
+    )
 
     private var socketFD: Int32 = -1
     private var generation: UInt64 = 0
@@ -255,25 +258,35 @@ final class AudioStreamService: ObservableObject {
         }
         guard packets[sequence] != nil || packets.count < 256 else { return }
         packets[sequence] = pcm
-        guard !playbackStarted, packets.count >= jitterPreset.packetCount else { return }
-        guard let startSequence = contiguousStartSequence() else { return }
+
+        if playbackStarted {
+            drainContiguousPackets()
+            return
+        }
+
+        guard packets.count >= jitterPreset.packetCount,
+              let startSequence = contiguousStartSequence() else {
+            return
+        }
         packets = packets.filter { Int32(bitPattern: $0.key &- startSequence) >= 0 }
         expectedSequence = startSequence
-        let ring = StereoAudioRingBuffer(capacity: Int(Self.sampleRate))
-        ringBuffer = ring
-        for _ in 0..<jitterPreset.packetCount {
-            feedNextPacket()
-        }
+        let maxBufferedFrames = max(jitterPreset.packetCount * 3, 24) * Self.packetFrames
+        ringBuffer = StereoAudioRingBuffer(
+            capacity: Int(Self.sampleRate),
+            maxBufferedFrames: maxBufferedFrames
+        )
+        drainContiguousPackets()
+
         do {
             try startPlayback()
             playbackStarted = true
             let timer = DispatchSource.makeTimerSource(queue: audioQueue)
             timer.schedule(
-                deadline: .now() + .milliseconds(Self.packetIntervalMilliseconds),
-                repeating: .milliseconds(Self.packetIntervalMilliseconds),
-                leeway: .milliseconds(1)
+                deadline: .now() + .milliseconds(10),
+                repeating: .milliseconds(10),
+                leeway: .milliseconds(2)
             )
-            timer.setEventHandler { [weak self] in self?.feedNextPacket() }
+            timer.setEventHandler { [weak self] in self?.checkMissingPacketTimeout() }
             bufferTimer = timer
             timer.resume()
         } catch {
@@ -315,6 +328,7 @@ final class AudioStreamService: ObservableObject {
         }
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? session.setPreferredSampleRate(Self.sampleRate)
         try session.setActive(true)
         audioSessionActive = true
 
@@ -336,15 +350,29 @@ final class AudioStreamService: ObservableObject {
         try engine.start()
     }
 
-    private func feedNextPacket() {
-        guard let ring = ringBuffer, let expected = expectedSequence else { return }
-        if let pcm = packets.removeValue(forKey: expected) {
+    private func drainContiguousPackets() {
+        guard let ring = ringBuffer, var expected = expectedSequence else { return }
+        var drainedAny = false
+        while let pcm = packets.removeValue(forKey: expected) {
             ring.write(pcm: pcm)
-            expectedSequence = expected &+ 1
+            expected = expected &+ 1
+            drainedAny = true
+        }
+        expectedSequence = expected
+        if drainedAny {
+            missingSequenceSince = nil
+        } else if !packets.isEmpty, missingSequenceSince == nil {
+            missingSequenceSince = DispatchTime.now().uptimeNanoseconds
+        }
+    }
+
+    private func checkMissingPacketTimeout() {
+        guard playbackStarted,
+              let expected = expectedSequence,
+              !packets.isEmpty else {
             missingSequenceSince = nil
             return
         }
-
         let now = DispatchTime.now().uptimeNanoseconds
         guard let missingSince = missingSequenceSince else {
             missingSequenceSince = now
@@ -353,13 +381,12 @@ final class AudioStreamService: ObservableObject {
         guard now - missingSince >= jitterWindowNanoseconds,
               let nextSequence = packets.keys.min(by: {
                   Int32(bitPattern: $0 &- expected) < Int32(bitPattern: $1 &- expected)
-              }),
-              let nextPCM = packets.removeValue(forKey: nextSequence) else {
+              }) else {
             return
         }
-        ring.write(pcm: nextPCM)
-        expectedSequence = nextSequence &+ 1
+        expectedSequence = nextSequence
         missingSequenceSince = nil
+        drainContiguousPackets()
     }
 
     private func stopPlayback() {
@@ -405,6 +432,7 @@ private enum AudioStreamError: LocalizedError {
 private final class StereoAudioRingBuffer {
     private let lock = NSLock()
     private let fadeFrames = 48
+    private let maxBufferedFrames: Int
     private var left: [Float]
     private var right: [Float]
     private var readIndex = 0
@@ -415,8 +443,9 @@ private final class StereoAudioRingBuffer {
     private var fadeOutRemaining = 0
     private var fadeInRemaining = 0
 
-    init(capacity: Int) {
+    init(capacity: Int, maxBufferedFrames: Int) {
         let frameCapacity = max(capacity, 1)
+        self.maxBufferedFrames = min(max(maxBufferedFrames, 1), frameCapacity)
         left = Array(repeating: 0, count: frameCapacity)
         right = Array(repeating: 0, count: frameCapacity)
     }
@@ -458,10 +487,8 @@ private final class StereoAudioRingBuffer {
                 rightOutput[frame] = rightSample
             } else if fadeOutRemaining > 0 {
                 let gain = Float(fadeOutRemaining) / Float(fadeFrames)
-                lastLeft *= gain
-                lastRight *= gain
-                leftOutput[frame] = lastLeft
-                rightOutput[frame] = lastRight
+                leftOutput[frame] = lastLeft * gain
+                rightOutput[frame] = lastRight * gain
                 fadeOutRemaining -= 1
                 fadeInRemaining = fadeFrames
             } else {
@@ -481,7 +508,7 @@ private final class StereoAudioRingBuffer {
             outputRight *= gain
             fadeInRemaining -= 1
         }
-        if frameCount == left.count {
+        if frameCount >= maxBufferedFrames {
             readIndex = (readIndex + 1) % left.count
             frameCount -= 1
         }
