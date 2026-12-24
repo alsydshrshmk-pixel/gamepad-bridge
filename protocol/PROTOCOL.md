@@ -93,7 +93,7 @@ PC loopback audio uses UDP port `5008`, separate from gamepad/rumble ports. The 
 `GPA1ON` to start and `GPA1OFF` to stop.
 The server replies with `GPA1OK` or `GPA1ER` followed by a UTF-8 error message.
 
-Audio data is mono 24 kHz signed 16-bit little-endian PCM in 10 ms (240-sample) frames. Each
-datagram begins with the four-byte ASCII magic `GPA1`, followed by a big-endian `uint32` sequence
-number and the raw PCM payload. The audio path is opt-in and does not use the gamepad packet
-format.
+Audio data is stereo 48 kHz signed 16-bit little-endian interleaved PCM. Each datagram contains
+5 ms (240-frame, 960-byte) audio chunks and is prefixed with the four-byte ASCII magic `GPA1`
+and a big-endian `uint32` sequence number. The complete UDP payload is 968 bytes, below the
+1200-byte maximum. The audio path is opt-in and does not use the gamepad packet format.

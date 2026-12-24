@@ -5,6 +5,11 @@ import Foundation
 
 final class AudioStreamService: ObservableObject {
     static let defaultPort: UInt16 = 5008
+    private static let sampleRate = 48_000.0
+    private static let channelCount: AVAudioChannelCount = 2
+    fileprivate static let packetFrames = 240
+    fileprivate static let packetBytes = packetFrames * Int(channelCount) * MemoryLayout<Int16>.size
+    private static let packetIntervalMilliseconds = 5
 
     @Published private(set) var status = "Off"
 
@@ -23,10 +28,11 @@ final class AudioStreamService: ObservableObject {
     private var jitterPreset: AudioJitterPreset = .balanced
     private var packets: [UInt32: Data] = [:]
     private var expectedSequence: UInt32?
+    private var missingSequenceSince: UInt64?
     private var bufferTimer: DispatchSourceTimer?
     private var engine: AVAudioEngine?
-    private var player: AVAudioPlayerNode?
-    private var audioFormat: AVAudioFormat?
+    private var sourceNode: AVAudioSourceNode?
+    private var ringBuffer: StereoAudioRingBuffer?
     private var audioSessionActive = false
     private var playbackStarted = false
 
@@ -201,7 +207,8 @@ final class AudioStreamService: ObservableObject {
             } else if data.starts(with: Data("GPA1ER".utf8)) {
                 let message = String(decoding: data.dropFirst(6), as: UTF8.self)
                 setStatus("PC audio capture failed: \(message)")
-            } else if data.count > 8, data.prefix(4) == Data("GPA1".utf8) {
+            } else if data.count == Self.packetBytes + 8,
+                      data.prefix(4) == Data("GPA1".utf8) {
                 let sequence = (UInt32(data[4]) << 24)
                     | (UInt32(data[5]) << 16)
                     | (UInt32(data[6]) << 8)
@@ -227,30 +234,46 @@ final class AudioStreamService: ObservableObject {
     }
 
     private func enqueue(_ pcm: Data, sequence: UInt32, generation: UInt64) {
-        guard generation == audioGeneration, pcm.count == 240 * MemoryLayout<Int16>.size else {
+        guard generation == audioGeneration, pcm.count == Self.packetBytes else {
             return
         }
-        if let expected = expectedSequence,
-           Int32(bitPattern: sequence &- expected) < 0 {
-            return
+        if let expected = expectedSequence {
+            let distance = Int32(bitPattern: sequence &- expected)
+            guard distance >= 0 else {
+                return
+            }
+            if distance > Int32(max(jitterPreset.packetCount * 4, 64)) {
+                let now = DispatchTime.now().uptimeNanoseconds
+                guard packets.isEmpty,
+                      let missingSince = missingSequenceSince,
+                      now - missingSince >= jitterWindowNanoseconds else {
+                    return
+                }
+                expectedSequence = sequence
+                missingSequenceSince = nil
+            }
         }
+        guard packets[sequence] != nil || packets.count < 256 else { return }
         packets[sequence] = pcm
         guard !playbackStarted, packets.count >= jitterPreset.packetCount else { return }
-        expectedSequence = packets.keys.min { Int32(bitPattern: $0 &- $1) < 0 }
+        guard let startSequence = contiguousStartSequence() else { return }
+        packets = packets.filter { Int32(bitPattern: $0.key &- startSequence) >= 0 }
+        expectedSequence = startSequence
+        let ring = StereoAudioRingBuffer(capacity: Int(Self.sampleRate))
+        ringBuffer = ring
+        for _ in 0..<jitterPreset.packetCount {
+            feedNextPacket()
+        }
         do {
             try startPlayback()
             playbackStarted = true
-            for _ in 0..<jitterPreset.packetCount {
-                scheduleNextPacket()
-            }
-            player?.play()
             let timer = DispatchSource.makeTimerSource(queue: audioQueue)
             timer.schedule(
-                deadline: .now() + .milliseconds(10),
-                repeating: .milliseconds(10),
-                leeway: .milliseconds(2)
+                deadline: .now() + .milliseconds(Self.packetIntervalMilliseconds),
+                repeating: .milliseconds(Self.packetIntervalMilliseconds),
+                leeway: .milliseconds(1)
             )
-            timer.setEventHandler { [weak self] in self?.scheduleNextPacket() }
+            timer.setEventHandler { [weak self] in self?.feedNextPacket() }
             bufferTimer = timer
             timer.resume()
         } catch {
@@ -259,11 +282,33 @@ final class AudioStreamService: ObservableObject {
         }
     }
 
+    private var jitterWindowNanoseconds: UInt64 {
+        UInt64(jitterPreset.packetCount * Self.packetIntervalMilliseconds) * 1_000_000
+    }
+
+    private func contiguousStartSequence() -> UInt32? {
+        let sequences = packets.keys.sorted {
+            Int32(bitPattern: $0 &- $1) < 0
+        }
+        for candidate in sequences {
+            let isContiguous = (0..<jitterPreset.packetCount).allSatisfy { offset in
+                packets[candidate &+ UInt32(offset)] != nil
+            }
+            if isContiguous {
+                return candidate
+            }
+        }
+        return nil
+    }
+
     private func startPlayback() throws {
+        guard let ring = ringBuffer else {
+            throw AudioStreamError.invalidAudioFormat
+        }
         guard let format = AVAudioFormat(
-            commonFormat: .pcmFormatInt16,
-            sampleRate: 24_000,
-            channels: 1,
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: Self.sampleRate,
+            channels: Self.channelCount,
             interleaved: false
         ) else {
             throw AudioStreamError.invalidAudioFormat
@@ -274,52 +319,60 @@ final class AudioStreamService: ObservableObject {
         audioSessionActive = true
 
         let engine = AVAudioEngine()
-        let player = AVAudioPlayerNode()
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: format)
-        self.audioFormat = format
-        self.player = player
+        let source = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList in
+            let buffers = UnsafeMutableAudioBufferListPointer(audioBufferList)
+            guard buffers.count == 2,
+                  let left = buffers[0].mData?.assumingMemoryBound(to: Float.self),
+                  let right = buffers[1].mData?.assumingMemoryBound(to: Float.self) else {
+                return kAudio_ParamError
+            }
+            ring.render(left: left, right: right, frameCount: Int(frameCount))
+            return noErr
+        }
+        engine.attach(source)
+        engine.connect(source, to: engine.mainMixerNode, format: format)
+        sourceNode = source
         self.engine = engine
         try engine.start()
     }
 
-    private func scheduleNextPacket() {
-        guard playbackStarted, let player = player, let format = audioFormat else { return }
-        guard let expected = expectedSequence else { return }
-        let payload: Data
+    private func feedNextPacket() {
+        guard let ring = ringBuffer, let expected = expectedSequence else { return }
         if let pcm = packets.removeValue(forKey: expected) {
-            payload = pcm
+            ring.write(pcm: pcm)
             expectedSequence = expected &+ 1
-        } else if !packets.isEmpty {
-            payload = Data(repeating: 0, count: 240 * MemoryLayout<Int16>.size)
-            expectedSequence = expected &+ 1
-        } else {
+            missingSequenceSince = nil
             return
         }
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 240),
-              let channel = buffer.int16ChannelData?[0] else {
+
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard let missingSince = missingSequenceSince else {
+            missingSequenceSince = now
             return
         }
-        buffer.frameLength = 240
-        for index in 0..<240 {
-            let low = UInt16(payload[index * 2])
-            let high = UInt16(payload[index * 2 + 1]) << 8
-            channel[index] = Int16(bitPattern: low | high)
+        guard now - missingSince >= jitterWindowNanoseconds,
+              let nextSequence = packets.keys.min(by: {
+                  Int32(bitPattern: $0 &- expected) < Int32(bitPattern: $1 &- expected)
+              }),
+              let nextPCM = packets.removeValue(forKey: nextSequence) else {
+            return
         }
-        player.scheduleBuffer(buffer)
+        ring.write(pcm: nextPCM)
+        expectedSequence = nextSequence &+ 1
+        missingSequenceSince = nil
     }
 
     private func stopPlayback() {
         let hadAudioSession = audioSessionActive
         bufferTimer?.cancel()
         bufferTimer = nil
-        player?.stop()
         engine?.stop()
-        player = nil
+        sourceNode = nil
+        ringBuffer = nil
         engine = nil
-        audioFormat = nil
         packets.removeAll(keepingCapacity: false)
         expectedSequence = nil
+        missingSequenceSince = nil
         playbackStarted = false
         if hadAudioSession {
             do {
@@ -345,6 +398,96 @@ private enum AudioStreamError: LocalizedError {
     case invalidAudioFormat
 
     var errorDescription: String? {
-        "The device does not support the required 24 kHz mono PCM format."
+        "The device does not support the required 48 kHz stereo PCM format."
+    }
+}
+
+private final class StereoAudioRingBuffer {
+    private let lock = NSLock()
+    private let fadeFrames = 48
+    private var left: [Float]
+    private var right: [Float]
+    private var readIndex = 0
+    private var writeIndex = 0
+    private var frameCount = 0
+    private var lastLeft: Float = 0
+    private var lastRight: Float = 0
+    private var fadeOutRemaining = 0
+    private var fadeInRemaining = 0
+
+    init(capacity: Int) {
+        let frameCapacity = max(capacity, 1)
+        left = Array(repeating: 0, count: frameCapacity)
+        right = Array(repeating: 0, count: frameCapacity)
+    }
+
+    func write(pcm: Data) {
+        guard pcm.count == AudioStreamService.packetBytes else { return }
+        pcm.withUnsafeBytes { rawBuffer in
+            guard let bytes = rawBuffer.bindMemory(to: UInt8.self).baseAddress else { return }
+            lock.lock()
+            defer { lock.unlock() }
+            for frame in 0..<AudioStreamService.packetFrames {
+                let offset = frame * 4
+                let leftBits = UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
+                let rightBits = UInt16(bytes[offset + 2]) | (UInt16(bytes[offset + 3]) << 8)
+                let leftSample = Float(Int16(bitPattern: leftBits)) / 32768
+                let rightSample = Float(Int16(bitPattern: rightBits)) / 32768
+                append(left: leftSample, right: rightSample)
+            }
+        }
+    }
+
+    func render(
+        left leftOutput: UnsafeMutablePointer<Float>,
+        right rightOutput: UnsafeMutablePointer<Float>,
+        frameCount frames: Int
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+        for frame in 0..<frames {
+            if frameCount > 0 {
+                let leftSample = left[readIndex]
+                let rightSample = right[readIndex]
+                readIndex = (readIndex + 1) % left.count
+                frameCount -= 1
+                lastLeft = leftSample
+                lastRight = rightSample
+                fadeOutRemaining = fadeFrames
+                leftOutput[frame] = leftSample
+                rightOutput[frame] = rightSample
+            } else if fadeOutRemaining > 0 {
+                let gain = Float(fadeOutRemaining) / Float(fadeFrames)
+                lastLeft *= gain
+                lastRight *= gain
+                leftOutput[frame] = lastLeft
+                rightOutput[frame] = lastRight
+                fadeOutRemaining -= 1
+                fadeInRemaining = fadeFrames
+            } else {
+                leftOutput[frame] = 0
+                rightOutput[frame] = 0
+                fadeInRemaining = fadeFrames
+            }
+        }
+    }
+
+    private func append(left leftSample: Float, right rightSample: Float) {
+        var outputLeft = leftSample
+        var outputRight = rightSample
+        if fadeInRemaining > 0 {
+            let gain = 1 - Float(fadeInRemaining) / Float(fadeFrames)
+            outputLeft *= gain
+            outputRight *= gain
+            fadeInRemaining -= 1
+        }
+        if frameCount == left.count {
+            readIndex = (readIndex + 1) % left.count
+            frameCount -= 1
+        }
+        left[writeIndex] = outputLeft
+        right[writeIndex] = outputRight
+        writeIndex = (writeIndex + 1) % left.count
+        frameCount += 1
     }
 }

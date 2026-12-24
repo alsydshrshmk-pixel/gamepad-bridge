@@ -4,6 +4,7 @@ enum AudioJitterPreset: String, CaseIterable, Identifiable {
     case low
     case balanced
     case stable
+    case veryStable
 
     var id: String { rawValue }
 
@@ -12,14 +13,16 @@ enum AudioJitterPreset: String, CaseIterable, Identifiable {
         case .low: return "Low (40 ms)"
         case .balanced: return "Balanced (80 ms)"
         case .stable: return "Stable (150 ms)"
+        case .veryStable: return "Very Stable (300 ms)"
         }
     }
 
     var packetCount: Int {
         switch self {
-        case .low: return 4
-        case .balanced: return 8
-        case .stable: return 15
+        case .low: return 8
+        case .balanced: return 16
+        case .stable: return 30
+        case .veryStable: return 60
         }
     }
 }

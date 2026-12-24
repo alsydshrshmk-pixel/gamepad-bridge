@@ -13,7 +13,14 @@ for p in (str(ROOT), str(SERVER_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from audio_stream import AUDIO_MAGIC, AUDIO_PORT, encode_audio_datagram  # noqa: E402
+from audio_stream import (  # noqa: E402
+    AUDIO_CHANNELS,
+    AUDIO_MAGIC,
+    AUDIO_PACKET_FRAMES,
+    AUDIO_PORT,
+    AUDIO_SAMPLE_RATE,
+    encode_audio_datagram,
+)
 from gamepad_bridge import DryRunGamepadSink, apply_radial_deadzone, apply_trigger_deadzone  # noqa: E402
 from latency_probe import compute_stats  # noqa: E402
 from server import UDPGamepadServer  # noqa: E402
@@ -31,11 +38,23 @@ def test_radial_and_trigger_deadzone() -> None:
 
 def test_audio_datagram_uses_separate_framing_and_wraps_sequence() -> None:
     assert AUDIO_PORT == 5008
-    pcm = b"\x01\x02" * 240
+    assert AUDIO_SAMPLE_RATE == 48_000
+    assert AUDIO_CHANNELS == 2
+    assert AUDIO_PACKET_FRAMES == 240
+    pcm = b"\x01\x02" * (AUDIO_PACKET_FRAMES * AUDIO_CHANNELS)
     datagram = encode_audio_datagram(0x1_0000_0001, pcm)
     assert datagram[:4] == AUDIO_MAGIC
     assert datagram[4:8] == b"\x00\x00\x00\x01"
     assert datagram[8:] == pcm
+    assert len(datagram) == 968
+    assert len(datagram) <= 1200
+
+    try:
+        encode_audio_datagram(0, b"\x00" * 1193)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Oversized audio UDP datagram was accepted.")
 
 
 def test_udp_server_sequence_ping_reset() -> None:
