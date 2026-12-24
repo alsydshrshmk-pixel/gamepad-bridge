@@ -58,7 +58,7 @@ class AudioUDPServer:
         while self._running.is_set():
             try:
                 data, address = sock.recvfrom(256)
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except OSError:
                 if self._running.is_set():
@@ -133,7 +133,8 @@ class AudioUDPServer:
             with self._client_lock:
                 client = self._client
             if client is not None:
-                self._send_control(AUDIO_ERROR + str(exc).encode("utf-8", errors="replace")[:200], client)
+                error_message = str(exc).encode("utf-8", errors="replace")[:200]
+                self._send_control(AUDIO_ERROR + error_message, client)
 
     def stop(self) -> None:
         self._running.clear()
