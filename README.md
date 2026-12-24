@@ -5,6 +5,7 @@ Turn your iPhone (landscape) into a low-latency virtual **Xbox 360 controller** 
 - **Wi-Fi (UDP)** — lowest setup overhead over your local LAN (port `5005`)
 - **USB (Wired)** — ultra-stable UDP over iPhone USB Tethering (plus an optional TCP→UDP bridge helper)
 - **Bluetooth (BLE)** — CoreBluetooth GATT peripheral ↔ Windows `bleak` WinRT client
+- **Optional PC Audio Stream (UDP)** — WASAPI loopback audio on a separate port (`5007`), disabled by default
 
 ---
 
@@ -45,6 +46,18 @@ New-NetFirewallRule `
 
 > Make sure your Wi-Fi network profile in Windows is set to **Private** (not Public).
 
+When using PC audio streaming, also allow inbound UDP port `5007`:
+
+```powershell
+New-NetFirewallRule `
+  -DisplayName "GamepadBridge Audio UDP 5007" `
+  -Direction Inbound `
+  -Protocol UDP `
+  -LocalPort 5007 `
+  -Action Allow `
+  -Profile Private
+```
+
 ### Wi-Fi AP Isolation & Troubleshooting
 If your iPhone cannot reach the PC over Wi-Fi:
 - Check your router settings and **disable AP/Client Isolation** (or Guest Wi-Fi isolation), which blocks direct LAN device-to-device UDP packets.
@@ -76,6 +89,9 @@ Download `GamepadServer-windows-x64` from the repository's **GitHub Actions** ar
 
 # Dry-run without ViGEmBus (logs decoded controller state changes)
 .\GamepadServer.exe --test-dry-run --json-debug
+
+# Enable optional WASAPI loopback audio on UDP 5007 (capture starts when requested by iOS)
+.\GamepadServer.exe --audio-stream
 ```
 
 ### Running or Building from Source
@@ -85,6 +101,9 @@ pip install -r requirements.txt
 
 # Quick run
 .\run_server.bat --test-dry-run
+
+# Enable optional Windows system/game audio streaming
+.\run_server.bat --audio-stream
 
 # Build standalone GamepadServer.exe
 .\build_exe.bat
@@ -139,6 +158,12 @@ Download `GamepadController-ios-unsigned-ipa` from **GitHub Actions** artifacts 
 ---
 
 ## 6. Protocol & Tooling Verification
+
+In the iOS app, open **Settings → PC Audio Stream → Stream PC Audio**. Choose **Low (40 ms)**,
+**Balanced (80 ms)**, or **Stable (150 ms)** buffering. The PC server must be started with
+`--audio-stream`; the feature is off by default, and audio uses its own UDP port `5007` rather
+than the gamepad/rumble port `5005`. The stream is mono 24 kHz signed 16-bit PCM in 10 ms frames,
+handled by independent capture and playback queues.
 
 ```bash
 # Lint Python code

@@ -16,6 +16,7 @@
 		CA1B15420859078AB6856425 /* GamepadProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3AFFD6E6806377B57D51E18 /* GamepadProtocol.swift */; };
 		A20BE3C2D91DF12290222F6F /* HapticEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02D3866DF26BC61DB4B51C74 /* HapticEngine.swift */; };
 		0E6619CC34A0E27F73B7E046 /* NetworkInfoHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = B25C22354F73076F44FD1198 /* NetworkInfoHelper.swift */; };
+		1D59EB2A0D58384275A518C1 /* AudioStreamService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C73B29B0B5A88989C1D7D55 /* AudioStreamService.swift */; };
 		52F2901912DD8976AE47FFA9 /* BLETransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A23D056104AF4103FA3F1933 /* BLETransport.swift */; };
 		9D8B80D9EAECB96468489311 /* TransportProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 962C840FE28FC63AF1C27548 /* TransportProtocol.swift */; };
 		5324B2299524AAE529FD3364 /* UDPTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC8FB7D05AA69C485D2DC37F /* UDPTransport.swift */; };
@@ -40,6 +41,7 @@
 		D3AFFD6E6806377B57D51E18 /* GamepadProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GamepadProtocol.swift"; sourceTree = "<group>"; };
 		02D3866DF26BC61DB4B51C74 /* HapticEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HapticEngine.swift"; sourceTree = "<group>"; };
 		B25C22354F73076F44FD1198 /* NetworkInfoHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NetworkInfoHelper.swift"; sourceTree = "<group>"; };
+		9C73B29B0B5A88989C1D7D55 /* AudioStreamService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AudioStreamService.swift"; sourceTree = "<group>"; };
 		A23D056104AF4103FA3F1933 /* BLETransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BLETransport.swift"; sourceTree = "<group>"; };
 		962C840FE28FC63AF1C27548 /* TransportProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TransportProtocol.swift"; sourceTree = "<group>"; };
 		AC8FB7D05AA69C485D2DC37F /* UDPTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UDPTransport.swift"; sourceTree = "<group>"; };
@@ -126,6 +128,7 @@
 			children = (
 				02D3866DF26BC61DB4B51C74 /* HapticEngine.swift */,
 				B25C22354F73076F44FD1198 /* NetworkInfoHelper.swift */,
+				9C73B29B0B5A88989C1D7D55 /* AudioStreamService.swift */,
 			);
 			path = "Services";
 			sourceTree = "<group>";
@@ -239,6 +242,7 @@
 				CA1B15420859078AB6856425 /* GamepadProtocol.swift in Sources */,
 				A20BE3C2D91DF12290222F6F /* HapticEngine.swift in Sources */,
 				0E6619CC34A0E27F73B7E046 /* NetworkInfoHelper.swift in Sources */,
+				1D59EB2A0D58384275A518C1 /* AudioStreamService.swift in Sources */,
 				52F2901912DD8976AE47FFA9 /* BLETransport.swift in Sources */,
 				9D8B80D9EAECB96468489311 /* TransportProtocol.swift in Sources */,
 				5324B2299524AAE529FD3364 /* UDPTransport.swift in Sources */,

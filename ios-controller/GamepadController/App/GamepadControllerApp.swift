@@ -7,6 +7,7 @@ struct GamepadControllerApp: App {
     @StateObject private var settings = AppSettings()
     @StateObject private var layoutStore = LayoutStore()
     @StateObject private var transport = TransportManager()
+    @StateObject private var audioStream = AudioStreamService()
 
     var body: some Scene {
         WindowGroup {
@@ -14,9 +15,11 @@ struct GamepadControllerApp: App {
                 .environmentObject(settings)
                 .environmentObject(layoutStore)
                 .environmentObject(transport)
+                .environmentObject(audioStream)
                 .preferredColorScheme(.dark)
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
                     transport.disconnect(sendNeutral: true)
+                    audioStream.stop()
                 }
         }
     }

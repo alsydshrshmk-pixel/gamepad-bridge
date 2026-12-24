@@ -21,6 +21,7 @@ pyinstaller --onefile --noconsole --clean --noconfirm ^
     --hidden-import=protocol.packet ^
     --hidden-import=gamepad_bridge ^
     --hidden-import=server ^
+    --hidden-import=audio_stream ^
     --hidden-import=ble_transport ^
     --hidden-import=usb_bridge_helper ^
     --hidden-import=web_gamepad ^
@@ -30,6 +31,8 @@ pyinstaller --onefile --noconsole --clean --noconfirm ^
     --collect-all=vgamepad ^
     --collect-all=bleak ^
     --collect-all=pystray ^
+    --collect-all=soundcard ^
+    --collect-all=numpy ^
     main.py
 
 if errorlevel 1 (

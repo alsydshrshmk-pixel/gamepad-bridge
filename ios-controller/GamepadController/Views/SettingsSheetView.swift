@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsSheetView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var transport: TransportManager
+    @ObservedObject var audioStream: AudioStreamService
     let onApplyAndReconnect: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -207,6 +208,22 @@ struct SettingsSheetView: View {
                         Slider(value: $settings.localDeadzone, in: 0.0...0.25, step: 0.01)
                             .tint(.cyan)
                     }
+                }
+
+                Section("PC Audio Stream") {
+                    Toggle("Stream PC Audio", isOn: $settings.streamPCAudio)
+                    Picker("Jitter Buffer", selection: $settings.audioJitterPreset) {
+                        ForEach(AudioJitterPreset.allCases) { preset in
+                            Text(preset.title).tag(preset)
+                        }
+                    }
+                    .disabled(!settings.streamPCAudio)
+                    Text(audioStream.status)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Text("Start GamepadServer with --audio-stream. Audio uses separate UDP port 5007.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
 
                 Section("Diagnostics") {

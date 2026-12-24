@@ -85,3 +85,14 @@ Any datagram whose first non-whitespace byte is `{` is parsed as UTF-8 JSON:
 - **Ping/Status Characteristic (Read / Write / Notify):** `7E400003-B5A3-F393-E0A9-E50E24DCCA9E`
 
 iOS acts as the GATT peripheral (`CBPeripheralManager`) and notifies the PC (`bleak` client) with 32-byte binary frames throttled to avoid saturating BLE connection intervals.
+
+## Optional PC Audio Stream (UDP)
+
+When enabled with `GamepadServer --audio-stream`, PC loopback audio uses UDP port `5007`, separate
+from gamepad/rumble port `5005`. The iOS client sends `GPA1ON` to start and `GPA1OFF` to stop.
+The server replies with `GPA1OK` or `GPA1ER` followed by a UTF-8 error message.
+
+Audio data is mono 24 kHz signed 16-bit little-endian PCM in 10 ms (240-sample) frames. Each
+datagram begins with the four-byte ASCII magic `GPA1`, followed by a big-endian `uint32` sequence
+number and the raw PCM payload. The audio path is opt-in and does not use the gamepad packet
+format.

@@ -29,7 +29,7 @@
 		<string>_gamepadbridge._udp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Gamepad sends low-latency UDP controller packets to your Windows PC over Wi-Fi or USB tethering.</string>
+	<string>Gamepad sends low-latency UDP controller packets and optional PC audio to your Windows PC over Wi-Fi or USB tethering.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -25,6 +25,7 @@ def _ensure_import_paths() -> None:
 
 _ensure_import_paths()
 
+from audio_stream import AUDIO_PORT, AudioUDPServer  # noqa: E402
 from ble_transport import BLEUnavailableError, run_ble_blocking  # noqa: E402
 from gamepad_bridge import ViGEmUnavailableError, create_gamepad_sink  # noqa: E402
 from server import PacketProcessor, UDPGamepadServer  # noqa: E402
@@ -47,6 +48,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=DEFAULT_UDP_PORT,
         help=f"UDP listen port (default: {DEFAULT_UDP_PORT})",
+    )
+    parser.add_argument(
+        "--audio-stream",
+        action="store_true",
+        help="Enable the optional PC audio stream control/data socket.",
+    )
+    parser.add_argument(
+        "--audio-port",
+        type=int,
+        default=AUDIO_PORT,
+        help=f"Audio stream UDP port (default: {AUDIO_PORT})",
     )
     parser.add_argument(
         "--deadzone",
@@ -96,6 +108,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--deadzone must be between 0.0 and 0.5")
     if not (1 <= args.port <= 65535):
         parser.error("--port must be between 1 and 65535")
+    if not (1 <= args.audio_port <= 65535):
+        parser.error("--audio-port must be between 1 and 65535")
+    if args.audio_stream and args.audio_port == args.port:
+        parser.error("--audio-port must be different from the gamepad --port")
     return args
 
 
@@ -151,40 +167,54 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Tip: Re-run with --test-dry-run to test networking without ViGEmBus.")
         return 2
 
-    if mode == TransportMode.BLUETOOTH:
-        processor = PacketProcessor(
+    audio_server = (
+        AudioUDPServer(host=args.bind, port=args.audio_port) if args.audio_stream else None
+    )
+    try:
+        if audio_server is not None:
+            audio_server.start()
+
+        if mode == TransportMode.BLUETOOTH:
+            processor = PacketProcessor(
+                sink=sink,
+                timeout_seconds=args.timeout,
+                json_debug=args.json_debug,
+            )
+            try:
+                run_ble_blocking(
+                    processor=processor,
+                    device_name=args.ble_device_name,
+                    device_address=args.ble_address,
+                )
+                return 0
+            except BLEUnavailableError as exc:
+                logger.warning("%s", exc)
+                logger.warning("Falling back to Wi-Fi UDP listener on %s:%d.", args.bind, args.port)
+                mode = TransportMode.WIFI_UDP
+
+        server = UDPGamepadServer(
             sink=sink,
+            host=args.bind,
+            port=args.port,
+            transport_mode=mode,
             timeout_seconds=args.timeout,
             json_debug=args.json_debug,
         )
+        active_udp[0] = server
         try:
-            run_ble_blocking(
-                processor=processor,
-                device_name=args.ble_device_name,
-                device_address=args.ble_address,
-            )
-            return 0
-        except BLEUnavailableError as exc:
-            logger.warning("%s", exc)
-            logger.warning("Falling back to Wi-Fi UDP listener on %s:%d.", args.bind, args.port)
-            mode = TransportMode.WIFI_UDP
-
-    server = UDPGamepadServer(
-        sink=sink,
-        host=args.bind,
-        port=args.port,
-        transport_mode=mode,
-        timeout_seconds=args.timeout,
-        json_debug=args.json_debug,
-    )
-    active_udp[0] = server
-    try:
-        server.run_forever()
+            server.run_forever()
+        except OSError as exc:
+            logger.error("Failed to bind UDP %s:%d: %s", args.bind, args.port, exc)
+            sink.close()
+            return 1
+        return 0
     except OSError as exc:
-        logger.error("Failed to bind UDP %s:%d: %s", args.bind, args.port, exc)
+        logger.error("Failed to bind audio UDP %s:%d: %s", args.bind, args.audio_port, exc)
         sink.close()
         return 1
-    return 0
+    finally:
+        if audio_server is not None:
+            audio_server.stop()
 
 
 if __name__ == "__main__":

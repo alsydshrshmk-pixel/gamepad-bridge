@@ -1,5 +1,29 @@
 import Foundation
 
+enum AudioJitterPreset: String, CaseIterable, Identifiable {
+    case low
+    case balanced
+    case stable
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .low: return "Low (40 ms)"
+        case .balanced: return "Balanced (80 ms)"
+        case .stable: return "Stable (150 ms)"
+        }
+    }
+
+    var packetCount: Int {
+        switch self {
+        case .low: return 4
+        case .balanced: return 8
+        case .stable: return 15
+        }
+    }
+}
+
 final class AppSettings: ObservableObject {
     private let defaults = UserDefaults.standard
 
@@ -39,6 +63,12 @@ final class AppSettings: ObservableObject {
     @Published var bleMaxHz: Double {
         didSet { defaults.set(bleMaxHz, forKey: Keys.bleMaxHz) }
     }
+    @Published var streamPCAudio: Bool {
+        didSet { defaults.set(streamPCAudio, forKey: Keys.streamPCAudio) }
+    }
+    @Published var audioJitterPreset: AudioJitterPreset {
+        didSet { defaults.set(audioJitterPreset.rawValue, forKey: Keys.audioJitterPreset) }
+    }
 
     private enum Keys {
         static let transportMode = "GamepadController.transportMode"
@@ -53,6 +83,8 @@ final class AppSettings: ObservableObject {
         static let jsonDebugEnabled = "GamepadController.jsonDebugEnabled"
         static let localDeadzone = "GamepadController.localDeadzone"
         static let bleMaxHz = "GamepadController.bleMaxHz"
+        static let streamPCAudio = "GamepadController.streamPCAudio"
+        static let audioJitterPreset = "GamepadController.audioJitterPreset"
     }
 
     init() {
@@ -70,6 +102,10 @@ final class AppSettings: ObservableObject {
         self.jsonDebugEnabled = defaults.bool(forKey: Keys.jsonDebugEnabled)
         self.localDeadzone = defaults.object(forKey: Keys.localDeadzone) as? Double ?? 0.05
         self.bleMaxHz = defaults.object(forKey: Keys.bleMaxHz) as? Double ?? 60.0
+        self.streamPCAudio = defaults.bool(forKey: Keys.streamPCAudio)
+        self.audioJitterPreset = AudioJitterPreset(
+            rawValue: defaults.string(forKey: Keys.audioJitterPreset) ?? ""
+        ) ?? .balanced
     }
 
     var resolvedUSBTargetHost: String {
@@ -78,5 +114,13 @@ final class AppSettings: ObservableObject {
             return trimmed
         }
         return NetworkInfoHelper.suggestedUSBPCAddress() ?? "172.20.10.2"
+    }
+
+    var resolvedAudioTargetHost: String {
+        if transportMode == .usbWired {
+            return resolvedUSBTargetHost
+        }
+        let trimmed = wifiHostIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "192.168.1.100" : trimmed
     }
 }

@@ -64,6 +64,7 @@ jobs:
             --hidden-import=protocol.packet `
             --hidden-import=gamepad_bridge `
             --hidden-import=server `
+            --hidden-import=audio_stream `
             --hidden-import=ble_transport `
             --hidden-import=usb_bridge_helper `
             --hidden-import=web_gamepad `
@@ -73,6 +74,8 @@ jobs:
             --collect-all=vgamepad `
             --collect-all=bleak `
             --collect-all=pystray `
+            --collect-all=soundcard `
+            --collect-all=numpy `
             main.py
           Pop-Location
 

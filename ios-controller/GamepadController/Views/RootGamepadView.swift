@@ -4,6 +4,7 @@ struct RootGamepadView: View {
     @EnvironmentObject var settings: AppSettings
     @EnvironmentObject var layoutStore: LayoutStore
     @EnvironmentObject var transport: TransportManager
+    @EnvironmentObject var audioStream: AudioStreamService
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var controllerState = ControllerState()
@@ -106,6 +107,7 @@ struct RootGamepadView: View {
             SettingsSheetView(
                 settings: settings,
                 transport: transport,
+                audioStream: audioStream,
                 onApplyAndReconnect: {
                     resetInputsAndNotify()
                     transport.connect(using: settings)
@@ -119,8 +121,10 @@ struct RootGamepadView: View {
             HapticEngine.shared.rumbleIntensity = settings.rumbleIntensity
             HapticEngine.shared.prepare()
             transport.connect(using: settings)
+            syncAudioStream()
         }
         .onDisappear {
+            audioStream.stop()
             HapticEngine.shared.stopRumble()
             resetInputsAndNotify()
             UIApplication.shared.isIdleTimerDisabled = false
@@ -130,12 +134,19 @@ struct RootGamepadView: View {
                 HapticEngine.shared.stopRumble()
                 resetInputsAndNotify()
                 transport.disconnect(sendNeutral: true)
+                audioStream.stop()
             } else {
                 UIApplication.shared.isIdleTimerDisabled = true
                 HapticEngine.shared.prepare()
                 transport.connect(using: settings)
+                syncAudioStream()
             }
         }
+        .onChange(of: settings.streamPCAudio) { _ in syncAudioStream() }
+        .onChange(of: settings.audioJitterPreset) { _ in syncAudioStream() }
+        .onChange(of: settings.wifiHostIP) { _ in syncAudioStream() }
+        .onChange(of: settings.usbGatewayOverride) { _ in syncAudioStream() }
+        .onChange(of: settings.transportMode) { _ in syncAudioStream() }
         .onChange(of: transport.connectionState) { state in
             if !state.isActive {
                 HapticEngine.shared.stopRumble()
@@ -151,5 +162,16 @@ struct RootGamepadView: View {
         }
         HapticEngine.shared.stopRumble()
         transport.sendNeutralReset()
+    }
+
+    private func syncAudioStream() {
+        guard settings.streamPCAudio, scenePhase == .active else {
+            audioStream.stop()
+            return
+        }
+        audioStream.start(
+            host: settings.resolvedAudioTargetHost,
+            preset: settings.audioJitterPreset
+        )
     }
 }

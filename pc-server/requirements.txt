@@ -10,6 +10,9 @@ bleak>=0.22.0
 pystray>=0.19.5
 pillow>=10.0.0
 
+# Optional WASAPI loopback capture for --audio-stream
+soundcard>=0.4.3; sys_platform == "win32"
+
 # Packaging to standalone Windows executable
 pyinstaller>=6.6.0
 

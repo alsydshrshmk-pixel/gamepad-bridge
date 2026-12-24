@@ -13,6 +13,7 @@ for p in (str(ROOT), str(SERVER_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from audio_stream import AUDIO_MAGIC, encode_audio_datagram  # noqa: E402
 from gamepad_bridge import DryRunGamepadSink, apply_radial_deadzone, apply_trigger_deadzone  # noqa: E402
 from latency_probe import compute_stats  # noqa: E402
 from server import UDPGamepadServer  # noqa: E402
@@ -26,6 +27,14 @@ def test_radial_and_trigger_deadzone() -> None:
     assert x == 32767 and y == 0
     assert apply_trigger_deadzone(10, deadzone=0.10) == 0
     assert apply_trigger_deadzone(255, deadzone=0.10) == 255
+
+
+def test_audio_datagram_uses_separate_framing_and_wraps_sequence() -> None:
+    pcm = b"\x01\x02" * 240
+    datagram = encode_audio_datagram(0x1_0000_0001, pcm)
+    assert datagram[:4] == AUDIO_MAGIC
+    assert datagram[4:8] == b"\x00\x00\x00\x01"
+    assert datagram[8:] == pcm
 
 
 def test_udp_server_sequence_ping_reset() -> None:
