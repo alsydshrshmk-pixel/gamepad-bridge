@@ -6,10 +6,11 @@ import logging
 import socket
 import struct
 import threading
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
-AUDIO_PORT = 5007
+AUDIO_PORT = 5008
 AUDIO_SAMPLE_RATE = 24_000
 AUDIO_FRAME_SAMPLES = 240
 AUDIO_MAGIC = b"GPA1"
@@ -28,9 +29,15 @@ def encode_audio_datagram(sequence: int, pcm: bytes) -> bytes:
 class AudioUDPServer:
     """Listen for audio start/stop requests and stream loopback PCM to that client."""
 
-    def __init__(self, host: str = "0.0.0.0", port: int = AUDIO_PORT) -> None:
+    def __init__(
+        self,
+        host: str = "0.0.0.0",
+        port: int = AUDIO_PORT,
+        on_status: Callable[[str], None] | None = None,
+    ) -> None:
         self.host = host
         self.port = port
+        self._on_status = on_status
         self._sock: socket.socket | None = None
         self._running = threading.Event()
         self._capture_stop = threading.Event()
@@ -47,6 +54,7 @@ class AudioUDPServer:
         sock.bind((self.host, self.port))
         self._sock = sock
         self._running.set()
+        self._set_status("Idle")
         self._thread = threading.Thread(target=self._serve, name="audio-udp", daemon=True)
         self._thread.start()
         logger.info("Optional audio stream control listening on UDP %s:%d.", self.host, self.port)
@@ -63,12 +71,14 @@ class AudioUDPServer:
             except OSError:
                 if self._running.is_set():
                     logger.exception("Audio UDP receive failed.")
+                    self._set_status("Error: Audio UDP receive failed")
                 break
 
             if data == AUDIO_START:
                 with self._client_lock:
                     self._client = address
                 self._send_control(AUDIO_ACK, address)
+                self._set_status("Starting")
                 if self._capture_thread is None or not self._capture_thread.is_alive():
                     self._capture_stop.clear()
                     self._capture_thread = threading.Thread(
@@ -81,6 +91,7 @@ class AudioUDPServer:
                     if self._client == address:
                         self._client = None
                         self._capture_stop.set()
+                        self._set_status("Idle")
                 logger.info("Audio stream stopped by %s:%d.", address[0], address[1])
 
     def _send_control(self, payload: bytes, address: tuple[str, int]) -> None:
@@ -91,6 +102,7 @@ class AudioUDPServer:
             sock.sendto(payload, address)
         except OSError:
             logger.exception("Failed to send audio stream control response.")
+            self._set_status("Error: Failed to send audio stream response")
 
     def _capture_loop(self) -> None:
         try:
@@ -103,6 +115,7 @@ class AudioUDPServer:
                 "Capturing Windows loopback audio at %d Hz mono.",
                 AUDIO_SAMPLE_RATE,
             )
+            self._set_status("Streaming")
             while self._running.is_set() and not self._capture_stop.is_set():
                 samples = loopback.record(
                     numframes=AUDIO_FRAME_SAMPLES,
@@ -128,8 +141,12 @@ class AudioUDPServer:
                     except OSError:
                         if self._running.is_set():
                             logger.exception("Failed to send loopback audio datagram.")
+                            self._capture_stop.set()
+                            self._set_status("Error: Failed to send loopback audio")
         except Exception as exc:
             logger.exception("WASAPI loopback capture failed: %s", exc)
+            self._capture_stop.set()
+            self._set_status(f"Error: {exc}")
             with self._client_lock:
                 client = self._client
             if client is not None:
@@ -152,3 +169,8 @@ class AudioUDPServer:
                 thread.join(timeout=1.0)
         self._thread = None
         self._capture_thread = None
+        self._set_status("Idle")
+
+    def _set_status(self, status: str) -> None:
+        if self._on_status is not None:
+            self._on_status(status)

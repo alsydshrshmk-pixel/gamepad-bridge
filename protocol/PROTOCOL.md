@@ -88,8 +88,9 @@ iOS acts as the GATT peripheral (`CBPeripheralManager`) and notifies the PC (`bl
 
 ## Optional PC Audio Stream (UDP)
 
-When enabled with `GamepadServer --audio-stream`, PC loopback audio uses UDP port `5007`, separate
-from gamepad/rumble port `5005`. The iOS client sends `GPA1ON` to start and `GPA1OFF` to stop.
+When enabled in the Windows GUI (or with the optional `GamepadServer --audio-stream` CLI flag),
+PC loopback audio uses UDP port `5008`, separate from gamepad/rumble ports. The iOS client sends
+`GPA1ON` to start and `GPA1OFF` to stop.
 The server replies with `GPA1OK` or `GPA1ER` followed by a UTF-8 error message.
 
 Audio data is mono 24 kHz signed 16-bit little-endian PCM in 10 ms (240-sample) frames. Each

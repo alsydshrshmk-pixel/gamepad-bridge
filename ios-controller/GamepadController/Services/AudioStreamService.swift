@@ -4,7 +4,7 @@ import Darwin
 import Foundation
 
 final class AudioStreamService: ObservableObject {
-    static let defaultPort: UInt16 = 5007
+    static let defaultPort: UInt16 = 5008
 
     @Published private(set) var status = "Off"
 
@@ -89,7 +89,7 @@ final class AudioStreamService: ObservableObject {
         let currentGeneration = generation
         socketFD = fd
         self.host = trimmedHost
-        sendControl(Data("GPA1ON".utf8), fd: fd, host: trimmedHost)
+        let didSendStart = sendControl(Data("GPA1ON".utf8), fd: fd, host: trimmedHost)
         stateLock.unlock()
 
         audioQueue.async {
@@ -98,11 +98,13 @@ final class AudioStreamService: ObservableObject {
         receiveQueue.async { [weak self] in
             self?.receiveLoop(fd: fd, generation: currentGeneration)
         }
-        setStatus("Waiting for PC audio on UDP \(Self.defaultPort)…")
+        if didSendStart {
+            setStatus("Waiting for PC audio on UDP \(Self.defaultPort)…")
+        }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
             guard let self = self, self.status.hasPrefix("Waiting for PC audio") else { return }
-            self.setStatus("No audio server reply; run GamepadServer with --audio-stream.")
+            self.setStatus("No PC audio reply; enable audio streaming in the PC server.")
         }
     }
 
@@ -131,21 +133,22 @@ final class AudioStreamService: ObservableObject {
         host = nil
     }
 
-    private func sendControl(_ data: Data, fd: Int32, host: String) {
+    @discardableResult
+    private func sendControl(_ data: Data, fd: Int32, host: String) -> Bool {
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = Self.defaultPort.bigEndian
         guard inet_pton(AF_INET, host, &address.sin_addr) == 1 else {
             setStatus("Invalid PC IP address: \(host)")
-            return
+            return false
         }
 
-        data.withUnsafeBytes { bytes in
-            guard let baseAddress = bytes.baseAddress else { return }
-            withUnsafePointer(to: &address) { pointer in
+        return data.withUnsafeBytes { bytes in
+            guard let baseAddress = bytes.baseAddress else { return false }
+            let sent = withUnsafePointer(to: &address) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    _ = sendto(
+                    sendto(
                         fd,
                         baseAddress,
                         bytes.count,
@@ -155,6 +158,12 @@ final class AudioStreamService: ObservableObject {
                     )
                 }
             }
+            if sent != bytes.count {
+                let message = String(cString: strerror(errno))
+                setStatus("Audio control send failed: \(message)")
+                return false
+            }
+            return true
         }
     }
 

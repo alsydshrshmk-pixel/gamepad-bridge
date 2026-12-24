@@ -12,6 +12,7 @@ pillow>=10.0.0
 
 # Optional WASAPI loopback capture for --audio-stream
 soundcard>=0.4.3; sys_platform == "win32"
+numpy>=1.23; sys_platform == "win32"
 
 # Packaging to standalone Windows executable
 pyinstaller>=6.6.0

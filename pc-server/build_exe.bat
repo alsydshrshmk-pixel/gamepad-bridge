@@ -22,6 +22,7 @@ pyinstaller --onefile --noconsole --clean --noconfirm ^
     --hidden-import=gamepad_bridge ^
     --hidden-import=server ^
     --hidden-import=audio_stream ^
+    --hidden-import=soundcard.mediafoundation ^
     --hidden-import=ble_transport ^
     --hidden-import=usb_bridge_helper ^
     --hidden-import=web_gamepad ^

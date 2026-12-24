@@ -212,16 +212,16 @@ struct SettingsSheetView: View {
 
                 Section("PC Audio Stream") {
                     Toggle("Stream PC Audio", isOn: $settings.streamPCAudio)
+                    Text(audioStream.status)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                     Picker("Jitter Buffer", selection: $settings.audioJitterPreset) {
                         ForEach(AudioJitterPreset.allCases) { preset in
                             Text(preset.title).tag(preset)
                         }
                     }
                     .disabled(!settings.streamPCAudio)
-                    Text(audioStream.status)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Text("Start GamepadServer with --audio-stream. Audio uses separate UDP port 5007.")
+                    Text("Enable audio streaming in the Windows server. Audio uses separate UDP port 5008.")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

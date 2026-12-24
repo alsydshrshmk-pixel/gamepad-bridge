@@ -5,7 +5,7 @@ Turn your iPhone (landscape) into a low-latency virtual **Xbox 360 controller** 
 - **Wi-Fi (UDP)** — lowest setup overhead over your local LAN (port `5005`)
 - **USB (Wired)** — ultra-stable UDP over iPhone USB Tethering (plus an optional TCP→UDP bridge helper)
 - **Bluetooth (BLE)** — CoreBluetooth GATT peripheral ↔ Windows `bleak` WinRT client
-- **Optional PC Audio Stream (UDP)** — WASAPI loopback audio on a separate port (`5007`), disabled by default
+- **Optional PC Audio Stream (UDP)** — WASAPI loopback audio on a separate port (`5008`), disabled by default
 
 ---
 
@@ -46,14 +46,14 @@ New-NetFirewallRule `
 
 > Make sure your Wi-Fi network profile in Windows is set to **Private** (not Public).
 
-When using PC audio streaming, also allow inbound UDP port `5007`:
+When using PC audio streaming, also allow inbound UDP port `5008`:
 
 ```powershell
 New-NetFirewallRule `
-  -DisplayName "GamepadBridge Audio UDP 5007" `
+  -DisplayName "GamepadBridge Audio UDP 5008" `
   -Direction Inbound `
   -Protocol UDP `
-  -LocalPort 5007 `
+  -LocalPort 5008 `
   -Action Allow `
   -Profile Private
 ```
@@ -90,7 +90,7 @@ Download `GamepadServer-windows-x64` from the repository's **GitHub Actions** ar
 # Dry-run without ViGEmBus (logs decoded controller state changes)
 .\GamepadServer.exe --test-dry-run --json-debug
 
-# Enable optional WASAPI loopback audio on UDP 5007 (capture starts when requested by iOS)
+# Optional CLI audio streaming on UDP 5008; normally use the GUI checkbox instead
 .\GamepadServer.exe --audio-stream
 ```
 
@@ -102,7 +102,7 @@ pip install -r requirements.txt
 # Quick run
 .\run_server.bat --test-dry-run
 
-# Enable optional Windows system/game audio streaming
+# Optional CLI audio streaming; normally use the GUI checkbox instead
 .\run_server.bat --audio-stream
 
 # Build standalone GamepadServer.exe
@@ -159,11 +159,11 @@ Download `GamepadController-ios-unsigned-ipa` from **GitHub Actions** artifacts 
 
 ## 6. Protocol & Tooling Verification
 
-In the iOS app, open **Settings → PC Audio Stream → Stream PC Audio**. Choose **Low (40 ms)**,
-**Balanced (80 ms)**, or **Stable (150 ms)** buffering. The PC server must be started with
-`--audio-stream`; the feature is off by default, and audio uses its own UDP port `5007` rather
-than the gamepad/rumble port `5005`. The stream is mono 24 kHz signed 16-bit PCM in 10 ms frames,
-handled by independent capture and playback queues.
+Enable **Stream PC Audio to iPhone** in the Windows **SERVER MODE & OPTIONS** section, then toggle
+**Stream PC Audio** in iOS Settings. Choose **Low (40 ms)**, **Balanced (80 ms)**, or
+**Stable (150 ms)** buffering. The feature is off by default and uses its own UDP port `5008`,
+separate from gamepad/rumble ports such as `5005` or `5007`. The stream is mono 24 kHz signed
+16-bit PCM in 10 ms frames, handled by independent capture and playback queues.
 
 ```bash
 # Lint Python code

@@ -15,6 +15,7 @@ import webbrowser
 from pathlib import Path
 from tkinter import scrolledtext, ttk
 
+from audio_stream import AUDIO_PORT, AudioUDPServer
 from ble_transport import BLEUnavailableError, run_ble_blocking
 from gamepad_bridge import ViGEmUnavailableError, create_gamepad_sink
 from server import PacketProcessor, UDPGamepadServer
@@ -37,6 +38,7 @@ ACCENT_RED = "#FF5C6C"
 
 VIGEMBUS_URL = "https://github.com/nefarius/ViGEmBus/releases/latest"
 FIREWALL_RULE_NAME = "GamepadBridge UDP"
+LEGACY_GAMEPAD_PORT = 5007
 STARTUP_REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 STARTUP_APP_NAME = "GamepadBridge"
 
@@ -148,16 +150,24 @@ def _check_firewall_rule(port: int) -> bool | None:
 
 
 def _add_firewall_rule_elevated(port: int, web_port: int = DEFAULT_WEB_PORT) -> tuple[bool, str]:
-    """Request UAC elevation on Windows to add inbound UDP + Web TCP allow rules."""
+    """Request UAC elevation to allow the gamepad, legacy, audio, and web ports."""
     if sys.platform != "win32":
         return False, "Firewall helper is only available on Windows."
-    rule_name = f"{FIREWALL_RULE_NAME} {port}"
+    udp_ports = list(dict.fromkeys((port, LEGACY_GAMEPAD_PORT, AUDIO_PORT)))
     web_rule_name = f"GamepadBridge Web {web_port}"
-    ps_cmd = (
-        f'Start-Process netsh -ArgumentList \'advfirewall firewall add rule name="{rule_name}" '
-        f"dir=in action=allow protocol=UDP localport={port} profile=any' -Verb RunAs -Wait; "
-        f'Start-Process netsh -ArgumentList \'advfirewall firewall add rule name="{web_rule_name}" '
-        f"dir=in action=allow protocol=TCP localport={web_port} profile=any' -Verb RunAs -Wait"
+    udp_commands = [
+        f'Start-Process netsh -ArgumentList \'advfirewall firewall add rule name="'
+        f'{FIREWALL_RULE_NAME} {udp_port}" dir=in action=allow protocol=UDP '
+        f"localport={udp_port} profile=any' -Verb RunAs -Wait"
+        for udp_port in udp_ports
+    ]
+    web_command = (
+        f'Start-Process netsh -ArgumentList \'advfirewall firewall add rule '
+        f'name="{web_rule_name}" dir=in action=allow protocol=TCP '
+        f"localport={web_port} profile=any' -Verb RunAs -Wait"
+    )
+    ps_cmd = "; ".join(
+        udp_commands + [web_command]
     )
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -169,7 +179,11 @@ def _add_firewall_rule_elevated(port: int, web_port: int = DEFAULT_WEB_PORT) -> 
             creationflags=flags,
         )
         if res.returncode == 0:
-            return True, f"Opened UDP {port} and Web TCP {web_port} in Windows Firewall."
+            return (
+                True,
+                f"Opened UDP {', '.join(map(str, udp_ports))} and Web TCP {web_port} "
+                "in Windows Firewall.",
+            )
         return False, res.stderr.strip() or "Firewall rule cancelled or failed."
     except Exception as exc:
         return False, f"Could not add firewall rule: {exc}"
@@ -214,6 +228,7 @@ class GamepadServerGUI:
         self._web_port_var = tk.StringVar(value=str(cfg.get("web_port", DEFAULT_WEB_PORT)))
         self._deadzone_var = tk.DoubleVar(value=float(cfg.get("deadzone", 0.08)))
         self._dry_run_var = tk.BooleanVar(value=bool(cfg.get("dry_run", False)))
+        self._stream_audio_var = tk.BooleanVar(value=bool(cfg.get("stream_pc_audio", False)))
         self._run_in_bg_var = tk.BooleanVar(value=bool(cfg.get("run_in_background", True)))
         startup_default = (
             _is_startup_enabled()
@@ -230,6 +245,8 @@ class GamepadServerGUI:
         self._btn_badges: dict[str, tk.Label] = {}
         self._tray_icon: object | None = None
         self._is_quitting = False
+        self._active_audio_server: AudioUDPServer | None = None
+        self._audio_server_lock = threading.Lock()
 
         self._configure_styles()
         self._build_ui()
@@ -465,7 +482,7 @@ class GamepadServerGUI:
         fw_row.pack(fill=tk.X)
         self._fw_label = tk.Label(
             fw_row,
-            text="● Firewall (UDP 5005): Checking...",
+            text="● Firewall (UDP 5005, 5007, 5008): Checking...",
             bg=BG_CARD,
             fg=FG_MUTED,
             font=("Segoe UI", 9, "bold"),
@@ -540,6 +557,25 @@ class GamepadServerGUI:
         ttk.Checkbutton(
             opts_row, text="Dry-Run", variable=self._dry_run_var, style="Card.TCheckbutton"
         ).pack(side=tk.LEFT)
+
+        audio_row = tk.Frame(cfg_card, bg=BG_CARD)
+        audio_row.pack(fill=tk.X, pady=(6, 0))
+        ttk.Checkbutton(
+            audio_row,
+            text="Stream PC Audio to iPhone",
+            variable=self._stream_audio_var,
+            command=self._on_toggle_audio_stream,
+            style="Card.TCheckbutton",
+        ).pack(side=tk.LEFT)
+        self._audio_status_label = tk.Label(
+            audio_row,
+            text="Audio: Idle",
+            bg=BG_CARD,
+            fg=FG_MUTED,
+            font=("Segoe UI", 9),
+            anchor=tk.W,
+        )
+        self._audio_status_label.pack(side=tk.LEFT, padx=(12, 0))
 
         # Background / System Tray & Windows Startup options
         bg_row = tk.Frame(cfg_card, bg=BG_CARD)
@@ -735,23 +771,31 @@ class GamepadServerGUI:
             self._vigem_dl_btn.pack(side=tk.RIGHT, padx=(6, 0))
 
     def _refresh_firewall_async(self) -> None:
-        port = self._current_port() or DEFAULT_UDP_PORT
+        configured_port = self._current_port() or DEFAULT_UDP_PORT
+        ports = list(
+            dict.fromkeys((configured_port, LEGACY_GAMEPAD_PORT, AUDIO_PORT))
+        )
 
         def _work() -> None:
-            state = _check_firewall_rule(port)
-            self.root.after(0, lambda: self._apply_fw_result(state, port))
+            states = {port: _check_firewall_rule(port) for port in ports}
+            self.root.after(0, lambda: self._apply_fw_result(states))
 
         threading.Thread(target=_work, daemon=True).start()
 
-    def _apply_fw_result(self, state: bool | None, port: int) -> None:
-        if state is True:
-            self._fw_label.config(text=f"● Firewall (UDP {port}): Allowed ✓", fg=ACCENT_GREEN)
-        elif state is False:
+    def _apply_fw_result(self, states: dict[int, bool | None]) -> None:
+        missing = [port for port, state in states.items() if state is False]
+        unknown = any(state is None for state in states.values())
+        ports = ", ".join(map(str, states))
+        if not missing and not unknown:
+            self._fw_label.config(text=f"● Firewall (UDP {ports}): Allowed ✓", fg=ACCENT_GREEN)
+        elif missing:
+            missing_ports = ", ".join(map(str, missing))
             self._fw_label.config(
-                text=f"▲ Firewall (UDP {port}): Not configured (click Open →)", fg=ACCENT_AMBER
+                text=f"▲ Firewall (UDP {missing_ports}): Not configured (Open →)",
+                fg=ACCENT_AMBER,
             )
         else:
-            self._fw_label.config(text=f"● Firewall (UDP {port}): Windows only", fg=FG_MUTED)
+            self._fw_label.config(text=f"● Firewall (UDP {ports}): Unable to verify", fg=FG_MUTED)
 
     def _fix_firewall_clicked(self) -> None:
         port = self._current_port()
@@ -759,8 +803,10 @@ class GamepadServerGUI:
             self._append_log("[ERROR] Enter a valid port (1..65535) first.")
             return
         web_port = self._current_web_port()
+        udp_ports = list(dict.fromkeys((port, LEGACY_GAMEPAD_PORT, AUDIO_PORT)))
         self._append_log(
-            f"Requesting Windows permission to open UDP {port} & Web TCP {web_port}..."
+            f"Requesting Windows permission to open UDP {', '.join(map(str, udp_ports))} "
+            f"& Web TCP {web_port}..."
         )
 
         def _work() -> None:
@@ -781,6 +827,7 @@ class GamepadServerGUI:
                 "web_port": self._web_port_var.get().strip(),
                 "deadzone": round(float(self._deadzone_var.get()), 2),
                 "dry_run": bool(self._dry_run_var.get()),
+                "stream_pc_audio": bool(self._stream_audio_var.get()),
                 "run_in_background": bool(self._run_in_bg_var.get()),
                 "start_with_windows": bool(self._start_with_win_var.get()),
             }
@@ -842,6 +889,8 @@ class GamepadServerGUI:
         )
         badge = "WEB" if is_web else raw_mode.upper()
         self._set_status(f"Listening ({badge})", ACCENT_AMBER)
+        if self._stream_audio_var.get():
+            self._start_audio_server()
 
         self._worker = threading.Thread(
             target=self._run_worker,
@@ -907,6 +956,7 @@ class GamepadServerGUI:
             error_msg = f"Server error: {exc}"
             logging.getLogger("GUI").error("Server error: %s\n%s", exc, traceback.format_exc())
         finally:
+            self._stop_audio_server()
             self._active_udp_server = None
             if udp_server is not None:
                 try:
@@ -920,6 +970,65 @@ class GamepadServerGUI:
                     pass
             self._active_processor = None
             self.root.after(0, lambda err=error_msg: self._on_worker_stopped(err))
+
+    def _on_toggle_audio_stream(self) -> None:
+        self._persist_settings()
+        if self._stream_audio_var.get():
+            if self._running:
+                self._start_audio_server()
+            else:
+                self._set_audio_status("Enabled — starts with server")
+        else:
+            self._stop_audio_server()
+            self._set_audio_status("Idle")
+
+    def _start_audio_server(self) -> None:
+        if (
+            self._transport_var.get() not in ("ble", "web")
+            and self._current_port() == AUDIO_PORT
+        ):
+            logging.getLogger("GUI").error(
+                "PC audio stream cannot use UDP %d because it is the gamepad port.",
+                AUDIO_PORT,
+            )
+            self._set_audio_status("Error: UDP 5008 is the gamepad port")
+            return
+        with self._audio_server_lock:
+            if self._active_audio_server is not None:
+                return
+            server = AudioUDPServer(on_status=self._queue_audio_status)
+            try:
+                server.start()
+            except OSError:
+                logging.getLogger("GUI").exception(
+                    "Could not bind PC audio UDP port %d.", AUDIO_PORT
+                )
+                self._set_audio_status("Error: could not bind UDP 5008")
+                return
+            self._active_audio_server = server
+            self._append_log(f"PC audio stream listener enabled on UDP {AUDIO_PORT}.")
+
+    def _stop_audio_server(self) -> None:
+        with self._audio_server_lock:
+            server = self._active_audio_server
+            self._active_audio_server = None
+        if server is not None:
+            server.stop()
+            logging.getLogger("GUI").info("PC audio stream listener stopped.")
+
+    def _queue_audio_status(self, status: str) -> None:
+        self.root.after(0, lambda: self._set_audio_status(status))
+
+    def _set_audio_status(self, status: str) -> None:
+        if status.startswith("Error"):
+            color = ACCENT_RED
+        elif status == "Streaming":
+            color = ACCENT_GREEN
+        elif status.startswith("Enabled") or status == "Starting":
+            color = ACCENT_AMBER
+        else:
+            color = FG_MUTED
+        self._audio_status_label.config(text=f"Audio: {status}", fg=color)
 
     def _stop_server(self) -> None:
         self._stop_event.set()
