@@ -32,6 +32,7 @@ final class UDPTransport: GamepadTransport {
     var onStateChange: ((TransportConnectionState) -> Void)?
     var onRTTUpdate: ((Double) -> Void)?
     var onRumbleUpdate: ((UInt8, UInt8) -> Void)?
+    var onSystemStatus: ((UInt8, Bool, Bool) -> Void)?
 
     init(mode: TransportMode, host: String, port: UInt16, allowBroadcast: Bool = false) {
         self.mode = mode
@@ -132,6 +133,8 @@ final class UDPTransport: GamepadTransport {
             if let data = data, let decoded = GamepadPacket.decodeAny(data) {
                 if decoded.packetType == .rumble {
                     self.onRumbleUpdate?(decoded.leftTrigger, decoded.rightTrigger)
+                } else if decoded.packetType == .systemStatus {
+                    self.onSystemStatus?(decoded.flags, decoded.leftTrigger != 0, decoded.rightTrigger != 0)
                 } else if decoded.packetType == .pong {
                     let nowNs = DispatchTime.now().uptimeNanoseconds
                     self.lastPongNs = nowNs

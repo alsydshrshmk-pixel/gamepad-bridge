@@ -72,6 +72,9 @@ final class AppSettings: ObservableObject {
     @Published var audioJitterPreset: AudioJitterPreset {
         didSet { defaults.set(audioJitterPreset.rawValue, forKey: Keys.audioJitterPreset) }
     }
+    @Published var touchpadSensitivity: Double {
+        didSet { defaults.set(touchpadSensitivity, forKey: Keys.touchpadSensitivity) }
+    }
 
     private enum Keys {
         static let transportMode = "GamepadController.transportMode"
@@ -88,6 +91,7 @@ final class AppSettings: ObservableObject {
         static let bleMaxHz = "GamepadController.bleMaxHz"
         static let streamPCAudio = "GamepadController.streamPCAudio"
         static let audioJitterPreset = "GamepadController.audioJitterPreset"
+        static let touchpadSensitivity = "GamepadController.touchpadSensitivity"
     }
 
     init() {
@@ -109,6 +113,7 @@ final class AppSettings: ObservableObject {
         self.audioJitterPreset = AudioJitterPreset(
             rawValue: defaults.string(forKey: Keys.audioJitterPreset) ?? ""
         ) ?? .balanced
+        self.touchpadSensitivity = defaults.object(forKey: Keys.touchpadSensitivity) as? Double ?? 1.0
     }
 
     var resolvedUSBTargetHost: String {

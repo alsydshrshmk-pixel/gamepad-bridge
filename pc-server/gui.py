@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import logging
 import os
@@ -229,6 +230,7 @@ class GamepadServerGUI:
         self._deadzone_var = tk.DoubleVar(value=float(cfg.get("deadzone", 0.08)))
         self._dry_run_var = tk.BooleanVar(value=bool(cfg.get("dry_run", False)))
         self._stream_audio_var = tk.BooleanVar(value=bool(cfg.get("stream_pc_audio", False)))
+        self._mute_pc_speakers_var = tk.BooleanVar(value=bool(cfg.get("mute_pc_speakers", True)))
         self._run_in_bg_var = tk.BooleanVar(value=bool(cfg.get("run_in_background", True)))
         startup_default = (
             _is_startup_enabled()
@@ -256,10 +258,14 @@ class GamepadServerGUI:
         self._init_tray_icon()
         self._poll_ui()
 
+        atexit.register(self._stop_audio_server)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
+        # Auto-start gamepad (+ audio if enabled) server immediately on launch.
+        self.root.after(150, self._start_server)
+
         if start_minimized and self._run_in_bg_var.get() and self._tray_icon is not None:
-            self.root.after(100, self._hide_to_tray)
+            self.root.after(200, self._hide_to_tray)
 
     def _configure_styles(self) -> None:
         style = ttk.Style(self.root)
@@ -577,6 +583,27 @@ class GamepadServerGUI:
         )
         self._audio_status_label.pack(side=tk.LEFT, padx=(12, 0))
 
+        mute_row = tk.Frame(cfg_card, bg=BG_CARD)
+        mute_row.pack(fill=tk.X, pady=(4, 0))
+        ttk.Checkbutton(
+            mute_row,
+            text="Mute PC speakers during stream (VB-Cable)",
+            variable=self._mute_pc_speakers_var,
+            command=self._on_toggle_mute_pc_speakers,
+            style="Card.TCheckbutton",
+        ).pack(side=tk.LEFT)
+
+        self._audio_route_hint_label = tk.Label(
+            cfg_card,
+            text="",
+            bg=BG_CARD,
+            fg=ACCENT_AMBER,
+            font=("Segoe UI", 8),
+            anchor=tk.W,
+            justify=tk.LEFT,
+        )
+        self._audio_route_hint_label.pack(fill=tk.X, pady=(2, 0))
+
         # Background / System Tray & Windows Startup options
         bg_row = tk.Frame(cfg_card, bg=BG_CARD)
         bg_row.pack(fill=tk.X, pady=(6, 0))
@@ -676,7 +703,7 @@ class GamepadServerGUI:
         )
         self._log_box.pack(fill=tk.BOTH, expand=True)
 
-        self._append_log("Ready. Click 'Start Server', then tap 'Auto-Find PC' on your iPhone.")
+        self._append_log("Auto-starting server... Tap 'Auto-Find PC' on your iPhone to connect.")
 
     def _apply_window_icon(self) -> None:
         ico_path = resource_path("gamepad.ico")
@@ -828,6 +855,7 @@ class GamepadServerGUI:
                 "deadzone": round(float(self._deadzone_var.get()), 2),
                 "dry_run": bool(self._dry_run_var.get()),
                 "stream_pc_audio": bool(self._stream_audio_var.get()),
+                "mute_pc_speakers": bool(self._mute_pc_speakers_var.get()),
                 "run_in_background": bool(self._run_in_bg_var.get()),
                 "start_with_windows": bool(self._start_with_win_var.get()),
             }
@@ -848,6 +876,8 @@ class GamepadServerGUI:
             self._start_server()
 
     def _start_server(self) -> None:
+        if self._running:
+            return
         raw_mode = self._transport_var.get()
         is_web = raw_mode == "web"
         port = self._current_web_port() if is_web else self._current_port()
@@ -981,6 +1011,17 @@ class GamepadServerGUI:
         else:
             self._stop_audio_server()
             self._set_audio_status("Idle")
+            self._set_audio_route_hint(None)
+
+    def _on_toggle_mute_pc_speakers(self) -> None:
+        self._persist_settings()
+        enabled = bool(self._mute_pc_speakers_var.get())
+        with self._audio_server_lock:
+            server = self._active_audio_server
+        if server is not None:
+            server.set_mute_pc_speakers(enabled)
+        if not enabled:
+            self._set_audio_route_hint(None)
 
     def _start_audio_server(self) -> None:
         if (
@@ -996,7 +1037,11 @@ class GamepadServerGUI:
         with self._audio_server_lock:
             if self._active_audio_server is not None:
                 return
-            server = AudioUDPServer(on_status=self._queue_audio_status)
+            server = AudioUDPServer(
+                on_status=self._queue_audio_status,
+                mute_pc_speakers=bool(self._mute_pc_speakers_var.get()),
+                on_route_hint=self._queue_audio_route_hint,
+            )
             try:
                 server.start()
             except OSError:
@@ -1017,12 +1062,22 @@ class GamepadServerGUI:
             logging.getLogger("GUI").info("PC audio stream listener stopped.")
 
     def _queue_audio_status(self, status: str) -> None:
+        if self._is_quitting:
+            return
         self.root.after(0, lambda: self._set_audio_status(status))
+
+    def _queue_audio_route_hint(self, hint: str | None) -> None:
+        if self._is_quitting:
+            return
+        self.root.after(0, lambda: self._set_audio_route_hint(hint))
+
+    def _set_audio_route_hint(self, hint: str | None) -> None:
+        self._audio_route_hint_label.config(text=hint or "")
 
     def _set_audio_status(self, status: str) -> None:
         if status.startswith("Error"):
             color = ACCENT_RED
-        elif status == "Streaming":
+        elif status.startswith("Streaming"):
             color = ACCENT_GREEN
         elif status.startswith("Enabled") or status == "Starting":
             color = ACCENT_AMBER
@@ -1167,6 +1222,7 @@ class GamepadServerGUI:
         self._is_quitting = True
         self._persist_settings()
         self._stop_event.set()
+        self._stop_audio_server()
         if self._worker is not None and self._worker.is_alive():
             self._worker.join(timeout=1.0)
         if self._tray_icon is not None:

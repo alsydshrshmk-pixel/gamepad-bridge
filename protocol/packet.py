@@ -109,6 +109,9 @@ class PacketType(IntEnum):
     RESET = 0x04
     HELLO = 0x05
     RUMBLE = 0x06  # left_trigger=large_motor (0..255), right_trigger=small_motor (0..255)
+    MOUSE = 0x07  # flags=MouseAction, lx=dx, ly=dy, ry=wheel_delta
+    SYSTEM_CMD = 0x08  # flags=SystemCommand (1=Win+G Game Bar, 2=toggle Game Mode)
+    SYSTEM_STATUS = 0x09  # flags=SystemCommand, lt=enabled(0/1), rt=ok(0/1)
 
     @property
     def wire_name(self) -> str:
@@ -121,6 +124,22 @@ class PacketType(IntEnum):
             if member.wire_name == normalized:
                 return member
         raise ValueError(f"Unknown packet type: {value!r}")
+
+
+class MouseAction(IntEnum):
+    """Relative mouse / touchpad actions carried in PacketType.MOUSE `flags`."""
+
+    MOVE = 0
+    LEFT_CLICK = 1
+    RIGHT_CLICK = 2
+    SCROLL = 3
+
+
+class SystemCommand(IntEnum):
+    """PC system actions carried in PacketType.SYSTEM_CMD `flags`."""
+
+    GAME_BAR = 1  # Short press: Win + G
+    TOGGLE_GAME_MODE = 2  # Long press: toggle AutoGameModeEnabled in HKCU
 
 
 class ButtonFlag(IntFlag):

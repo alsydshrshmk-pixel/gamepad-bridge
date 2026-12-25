@@ -31,6 +31,7 @@ protocol GamepadTransport: AnyObject {
     var onStateChange: ((TransportConnectionState) -> Void)? { get set }
     var onRTTUpdate: ((Double) -> Void)? { get set }
     var onRumbleUpdate: ((UInt8, UInt8) -> Void)? { get set }
+    var onSystemStatus: ((UInt8, Bool, Bool) -> Void)? { get set }
 
     func connect()
     func disconnect(sendNeutral: Bool)
@@ -44,6 +45,8 @@ final class TransportManager: ObservableObject {
     @Published private(set) var rttMs: Double?
     @Published private(set) var lastError: String?
     @Published private(set) var activeMode: TransportMode = .wifiUDP
+    @Published private(set) var gameModeEnabled: Bool?
+    @Published private(set) var gameModeToast: String?
     @Published var discoveredServers: [DiscoveredServer] = []
     @Published var isScanning: Bool = false
 
@@ -52,6 +55,7 @@ final class TransportManager: ObservableObject {
     private var sequence: UInt32 = 0
     private var isReconnecting = false
     private var pingTimer: Timer?
+    private var toastClearItem: DispatchWorkItem?
     private let sendQueue = DispatchQueue(label: "com.gamepadbridge.transport", qos: .userInteractive)
 
     var currentSettings: AppSettings?
@@ -131,6 +135,22 @@ final class TransportManager: ObservableObject {
             HapticEngine.shared.updateRumble(large: large, small: small)
         }
 
+        transport.onSystemStatus = { [weak self] commandRaw, enabled, ok in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if commandRaw == SystemCommand.toggleGameMode.rawValue {
+                    if ok {
+                        self.gameModeEnabled = enabled
+                        self.showToast(enabled ? "Game Mode: ON" : "Game Mode: OFF")
+                    } else {
+                        self.showToast("Game Mode unavailable on PC")
+                    }
+                } else if commandRaw == SystemCommand.gameBar.rawValue {
+                    self.showToast(ok ? "Xbox Game Bar (Win+G)" : "Game Bar unavailable")
+                }
+            }
+        }
+
         activeTransport = transport
         transport.connect()
         startPingLoop(useJSON: settings.jsonDebugEnabled)
@@ -167,6 +187,53 @@ final class TransportManager: ObservableObject {
         sendQueue.async {
             transport.send(pkt, useJSON: useJSON, urgent: urgent)
         }
+    }
+
+    func sendMouse(action: MouseAction, dx: Int16 = 0, dy: Int16 = 0, scroll: Int16 = 0) {
+        guard let transport = activeTransport else { return }
+        let useJSON = currentSettings?.jsonDebugEnabled ?? false
+        let pkt = GamepadPacket(
+            sequence: nextSequence(),
+            timestampUs: GamepadPacket.nowMicroseconds(),
+            leftStickX: dx,
+            leftStickY: dy,
+            rightStickY: scroll,
+            packetType: .mouse,
+            transport: activeMode,
+            flags: action.rawValue
+        )
+        let urgent = action != .move
+        sendQueue.async {
+            transport.send(pkt, useJSON: useJSON, urgent: urgent)
+        }
+    }
+
+    func sendSystemCommand(_ command: SystemCommand) {
+        guard let transport = activeTransport else { return }
+        let useJSON = currentSettings?.jsonDebugEnabled ?? false
+        let pkt = GamepadPacket(
+            sequence: nextSequence(),
+            timestampUs: GamepadPacket.nowMicroseconds(),
+            packetType: .systemCmd,
+            transport: activeMode,
+            flags: command.rawValue
+        )
+        sendQueue.async {
+            transport.send(pkt, useJSON: useJSON, urgent: true)
+        }
+        if !connectionState.isActive {
+            showToast("PC not connected")
+        }
+    }
+
+    func showToast(_ message: String) {
+        toastClearItem?.cancel()
+        gameModeToast = message
+        let item = DispatchWorkItem { [weak self] in
+            self?.gameModeToast = nil
+        }
+        toastClearItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: item)
     }
 
     func sendNeutralReset() {
@@ -222,6 +289,8 @@ final class TransportManager: ObservableObject {
 
     private func teardownInternal(sendNeutral: Bool) {
         stopPingLoop()
+        toastClearItem?.cancel()
+        toastClearItem = nil
         HapticEngine.shared.stopRumble()
         if let existing = activeTransport {
             if sendNeutral {
@@ -236,6 +305,7 @@ final class TransportManager: ObservableObject {
             existing.onStateChange = nil
             existing.onRTTUpdate = nil
             existing.onRumbleUpdate = nil
+            existing.onSystemStatus = nil
             existing.disconnect(sendNeutral: false)
             activeTransport = nil
         }

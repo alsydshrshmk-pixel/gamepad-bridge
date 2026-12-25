@@ -10,6 +10,12 @@ import time
 from dataclasses import dataclass
 
 from gamepad_bridge import GamepadSink
+from pc_input import (
+    PCInputBackend,
+    create_pc_input_backend,
+    dispatch_mouse_action,
+    dispatch_system_command,
+)
 
 from protocol import (
     DEFAULT_UDP_PORT,
@@ -18,6 +24,7 @@ from protocol import (
     PacketError,
     PacketType,
     SequenceValidator,
+    SystemCommand,
     TransportMode,
     decode_packet,
 )
@@ -39,6 +46,8 @@ class ServerStats:
     resets: int = 0
     watchdog_resets: int = 0
     discoveries: int = 0
+    mouse_events: int = 0
+    system_cmds: int = 0
 
 
 class PacketProcessor:
@@ -49,8 +58,10 @@ class PacketProcessor:
         sink: GamepadSink,
         timeout_seconds: float = 1.5,
         json_debug: bool = False,
+        pc_input: PCInputBackend | None = None,
     ) -> None:
         self.sink = sink
+        self.pc_input: PCInputBackend = pc_input or create_pc_input_backend()
         self.timeout_seconds = max(0.25, timeout_seconds)
         self.json_debug = json_debug
         self.validator = SequenceValidator()
@@ -112,6 +123,39 @@ class PacketProcessor:
                 transport=packet.transport,
             )
             return packet, is_json, ack.to_json() if is_json else ack.to_binary()
+
+        # Touchpad mouse commands execute immediately without disrupting gamepad sequence tracking.
+        if packet.packet_type == PacketType.MOUSE:
+            self.stats.mouse_events += 1
+            self.last_packet_time = time.monotonic()
+            dispatch_mouse_action(
+                self.pc_input,
+                action_code=packet.flags,
+                dx=packet.left_stick_x,
+                dy=packet.left_stick_y,
+                scroll_delta=packet.right_stick_y,
+            )
+            return packet, is_json, None
+
+        # Windows Game Bar (Win+G) / Game Mode toggle commands reply with SYSTEM_STATUS.
+        if packet.packet_type == PacketType.SYSTEM_CMD:
+            self.stats.system_cmds += 1
+            self.last_packet_time = time.monotonic()
+            ok, game_mode_on, msg = dispatch_system_command(self.pc_input, packet.flags)
+            if packet.flags == int(SystemCommand.TOGGLE_GAME_MODE):
+                logger.info("System command TOGGLE_GAME_MODE -> %s (ok=%s)", msg, ok)
+            else:
+                logger.info("System command %d -> %s (ok=%s)", packet.flags, msg, ok)
+            status = GamepadPacket(
+                sequence=packet.sequence,
+                timestamp_us=packet.timestamp_us,
+                packet_type=PacketType.SYSTEM_STATUS,
+                transport=packet.transport,
+                flags=packet.flags,
+                left_trigger=1 if game_mode_on else 0,
+                right_trigger=1 if ok else 0,
+            )
+            return packet, is_json, status.to_json() if is_json else status.to_binary()
 
         # Explicit RESET always neutralizes the controller immediately.
         if packet.packet_type == PacketType.RESET or (packet.flags & FLAG_NEUTRAL_RESET):

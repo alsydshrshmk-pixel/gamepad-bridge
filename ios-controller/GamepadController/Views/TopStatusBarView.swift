@@ -3,14 +3,18 @@ import SwiftUI
 struct TopStatusBarView: View {
     @ObservedObject var transport: TransportManager
     let isEditingLayout: Bool
+    let isAudioStreaming: Bool
+    let onToggleAudioStream: () -> Void
+    let onGameBarTap: () -> Void
+    let onToggleGameMode: () -> Void
     let onReconnect: () -> Void
     let onToggleEdit: () -> Void
     let onOpenSettings: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             // Connection state pill
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Circle()
                     .fill(statusColor)
                     .frame(width: 8, height: 8)
@@ -19,7 +23,7 @@ struct TopStatusBarView: View {
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundColor(.white.opacity(0.94))
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(Capsule().fill(statusColor.opacity(0.16)))
 
@@ -32,7 +36,7 @@ struct TopStatusBarView: View {
                     .tracking(0.6)
             }
             .foregroundColor(HUDTheme.accentCyan)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(
                 Capsule()
@@ -45,14 +49,61 @@ struct TopStatusBarView: View {
                 Image(systemName: "waveform.path.ecg")
                     .font(.system(size: 9, weight: .semibold))
                 Text(rttText)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
             }
             .foregroundColor(rttColor)
-            .frame(minWidth: 52)
+            .frame(minWidth: 48)
 
             Divider()
                 .frame(height: 16)
                 .background(Color.white.opacity(0.18))
+
+            // Quick PC Audio Stream toggle
+            Button(action: onToggleAudioStream) {
+                Image(systemName: isAudioStreaming ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(isAudioStreaming ? HUDTheme.accentGreen : .white.opacity(0.55))
+                    .frame(width: 26, height: 26)
+                    .background(
+                        Circle()
+                            .fill(isAudioStreaming ? HUDTheme.accentGreen.opacity(0.22) : Color.white.opacity(0.08))
+                            .overlay(
+                                Circle().stroke(
+                                    isAudioStreaming ? HUDTheme.accentGreen.opacity(0.7) : Color.clear,
+                                    lineWidth: 1
+                                )
+                            )
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isAudioStreaming ? "Stop PC Audio Stream" : "Start PC Audio Stream")
+
+            // Windows Game Bar (short tap: Win+G) / Game Mode (long press: registry toggle)
+            let gameModeOn = transport.gameModeEnabled == true
+            Image(systemName: "gamecontroller.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(gameModeOn ? HUDTheme.accentCyan : .white.opacity(0.88))
+                .frame(width: 28, height: 26)
+                .background(
+                    Circle()
+                        .fill(gameModeOn ? HUDTheme.accentCyan.opacity(0.22) : Color.white.opacity(0.09))
+                        .overlay(
+                            Circle().stroke(
+                                gameModeOn ? HUDTheme.accentCyan.opacity(0.75) : Color.clear,
+                                lineWidth: 1
+                            )
+                        )
+                )
+                .contentShape(Circle())
+                .onTapGesture {
+                    onGameBarTap()
+                }
+                .highPriorityGesture(
+                    LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                        onToggleGameMode()
+                    }
+                )
+                .accessibilityLabel("Game Bar (tap) or Game Mode (hold)")
 
             // One-tap reconnect
             hudIconButton(icon: "arrow.clockwise", tint: .white.opacity(0.9), help: "Reconnect", action: onReconnect)
@@ -66,7 +117,7 @@ struct TopStatusBarView: View {
                         .font(.system(size: 11, weight: .bold, design: .rounded))
                 }
                 .foregroundColor(isEditingLayout ? .black : .white.opacity(0.92))
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(
                     Capsule().fill(isEditingLayout ? HUDTheme.accentCyan : Color.white.opacity(0.11))
@@ -77,7 +128,7 @@ struct TopStatusBarView: View {
             // Settings button
             hudIconButton(icon: "gearshape.fill", tint: .white.opacity(0.9), help: "Settings", action: onOpenSettings)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 11)
         .padding(.vertical, 6)
         .background(
             Capsule(style: .continuous)

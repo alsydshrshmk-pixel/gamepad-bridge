@@ -14,6 +14,7 @@ enum ControlID: String, CaseIterable, Codable, Identifiable {
     case r3
     case select
     case start
+    case touchpad
 
     var id: String { rawValue }
 
@@ -31,6 +32,7 @@ enum ControlID: String, CaseIterable, Codable, Identifiable {
         case .r3: return "R3 / RS"
         case .select: return "Select"
         case .start: return "Start"
+        case .touchpad: return "Touchpad"
         }
     }
 
@@ -44,6 +46,7 @@ enum ControlID: String, CaseIterable, Codable, Identifiable {
         case .l2, .r2: return CGSize(width: 108, height: 44)
         case .l3, .r3: return CGSize(width: 54, height: 54)
         case .select, .start: return CGSize(width: 78, height: 32)
+        case .touchpad: return CGSize(width: 176, height: 92)
         }
     }
 }
@@ -326,6 +329,7 @@ final class LayoutStore: ObservableObject {
                 ControlLayoutItem(controlID: .faceButtons, relativeX: 0.86, relativeY: 0.66, scale: 1.0, opacity: 0.92, isVisible: true),
                 ControlLayoutItem(controlID: .select, relativeX: 0.43, relativeY: 0.24, scale: 0.95, opacity: 0.82, isVisible: true),
                 ControlLayoutItem(controlID: .start, relativeX: 0.57, relativeY: 0.24, scale: 0.95, opacity: 0.82, isVisible: true),
+                ControlLayoutItem(controlID: .touchpad, relativeX: 0.50, relativeY: 0.48, scale: 1.0, opacity: 0.88, isVisible: true),
             ]
 
         case .football:
@@ -343,6 +347,7 @@ final class LayoutStore: ObservableObject {
                 ControlLayoutItem(controlID: .faceButtons, relativeX: 0.84, relativeY: 0.68, scale: 1.18, opacity: 0.95, isVisible: true),
                 ControlLayoutItem(controlID: .select, relativeX: 0.43, relativeY: 0.22, scale: 0.90, opacity: 0.78, isVisible: true),
                 ControlLayoutItem(controlID: .start, relativeX: 0.57, relativeY: 0.22, scale: 0.90, opacity: 0.78, isVisible: true),
+                ControlLayoutItem(controlID: .touchpad, relativeX: 0.50, relativeY: 0.46, scale: 1.0, opacity: 0.86, isVisible: true),
             ]
 
         case .shooter:
@@ -360,6 +365,7 @@ final class LayoutStore: ObservableObject {
                 ControlLayoutItem(controlID: .faceButtons, relativeX: 0.88, relativeY: 0.58, scale: 0.90, opacity: 0.88, isVisible: true),
                 ControlLayoutItem(controlID: .select, relativeX: 0.43, relativeY: 0.22, scale: 0.90, opacity: 0.78, isVisible: true),
                 ControlLayoutItem(controlID: .start, relativeX: 0.57, relativeY: 0.22, scale: 0.90, opacity: 0.78, isVisible: true),
+                ControlLayoutItem(controlID: .touchpad, relativeX: 0.50, relativeY: 0.46, scale: 0.96, opacity: 0.86, isVisible: true),
             ]
         }
     }

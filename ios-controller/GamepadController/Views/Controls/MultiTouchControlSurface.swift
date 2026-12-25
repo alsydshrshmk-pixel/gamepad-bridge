@@ -116,7 +116,7 @@ final class TouchCaptureUIView: UIView {
         guard canvasSize.width > 0, canvasSize.height > 0 else { return nil }
         var best: (item: ControlLayoutItem, dist: CGFloat)?
 
-        for item in layoutItems where item.isVisible {
+        for item in layoutItems where item.isVisible && item.controlID != .touchpad {
             let frame = item.frame(in: canvasSize).insetBy(dx: -12, dy: -12)
             if frame.contains(point) {
                 let dist = hypot(point.x - frame.midX, point.y - frame.midY)
@@ -194,6 +194,8 @@ final class TouchCaptureUIView: UIView {
                 next.buttons.insert(.back)
             case .start:
                 next.buttons.insert(.start)
+            case .touchpad:
+                break
             }
         }
 
@@ -213,6 +215,186 @@ final class TouchCaptureUIView: UIView {
             currentState = next
             previousButtons = next.buttons
             onStateChange?(next, urgent)
+        }
+    }
+}
+
+/// Isolated multi-touch UIKit surface for the DualShock 4-style center touchpad.
+/// Recognizes:
+///   - 1-finger drag: relative mouse cursor movement
+///   - 1-finger tap: left click
+///   - 2-finger tap: right click
+///   - 2-finger vertical drag: mouse wheel scroll
+struct TouchpadSurfaceView: UIViewRepresentable {
+    let sensitivity: Double
+    let resetToken: Int
+    let onMouseAction: (MouseAction, Int16, Int16, Int16) -> Void
+    let onActiveChange: (Bool) -> Void
+
+    func makeUIView(context: Context) -> TouchpadUIView {
+        let view = TouchpadUIView()
+        view.backgroundColor = .clear
+        view.isMultipleTouchEnabled = true
+        view.isExclusiveTouch = true
+        view.sensitivity = sensitivity
+        view.onMouseAction = onMouseAction
+        view.onActiveChange = onActiveChange
+        return view
+    }
+
+    func updateUIView(_ uiView: TouchpadUIView, context: Context) {
+        uiView.sensitivity = sensitivity
+        uiView.onMouseAction = onMouseAction
+        uiView.onActiveChange = onActiveChange
+        if uiView.lastResetToken != resetToken {
+            uiView.lastResetToken = resetToken
+            uiView.resetTouches()
+        }
+    }
+
+    static func dismantleUIView(_ uiView: TouchpadUIView, coordinator: ()) {
+        uiView.resetTouches()
+    }
+}
+
+final class TouchpadUIView: UIView {
+    private struct TrackedFinger {
+        let startPoint: CGPoint
+        var lastPoint: CGPoint
+        var currentPoint: CGPoint
+    }
+
+    var sensitivity: Double = 1.0
+    var lastResetToken: Int = 0
+    var onMouseAction: ((MouseAction, Int16, Int16, Int16) -> Void)?
+    var onActiveChange: ((Bool) -> Void)?
+
+    private var fingers: [ObjectIdentifier: TrackedFinger] = [:]
+    private var gestureStartTime: TimeInterval = 0
+    private var peakFingerCount = 0
+    private var maxTravel: CGFloat = 0
+    private var residualX: Double = 0
+    private var residualY: Double = 0
+    private var residualScroll: Double = 0
+    private var lastReportedActive = false
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if fingers.isEmpty {
+            gestureStartTime = now
+            peakFingerCount = 0
+            maxTravel = 0
+            residualX = 0
+            residualY = 0
+            residualScroll = 0
+        }
+        for touch in touches {
+            let pt = touch.location(in: self)
+            fingers[ObjectIdentifier(touch)] = TrackedFinger(
+                startPoint: pt,
+                lastPoint: pt,
+                currentPoint: pt
+            )
+        }
+        peakFingerCount = max(peakFingerCount, fingers.count)
+        setActive(true)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        var totalDx: CGFloat = 0
+        var totalDy: CGFloat = 0
+        var movedCount = 0
+
+        for touch in touches {
+            let id = ObjectIdentifier(touch)
+            guard var entry = fingers[id] else { continue }
+            let pt = touch.location(in: self)
+            totalDx += pt.x - entry.lastPoint.x
+            totalDy += pt.y - entry.lastPoint.y
+            entry.lastPoint = pt
+            entry.currentPoint = pt
+            fingers[id] = entry
+            let travel = hypot(pt.x - entry.startPoint.x, pt.y - entry.startPoint.y)
+            maxTravel = max(maxTravel, travel)
+            movedCount += 1
+        }
+
+        guard movedCount > 0 else { return }
+        let avgDx = Double(totalDx) / Double(movedCount)
+        let avgDy = Double(totalDy) / Double(movedCount)
+
+        if fingers.count == 1 && peakFingerCount == 1 {
+            let scale = max(0.3, min(2.5, sensitivity)) * 2.2
+            residualX += avgDx * scale
+            residualY += avgDy * scale
+            let ix = Int(residualX.rounded(.towardZero))
+            let iy = Int(residualY.rounded(.towardZero))
+            if ix != 0 || iy != 0 {
+                residualX -= Double(ix)
+                residualY -= Double(iy)
+                let clampedX = Int16(max(-32767, min(32767, ix)))
+                let clampedY = Int16(max(-32767, min(32767, iy)))
+                onMouseAction?(.move, clampedX, clampedY, 0)
+            }
+        } else if fingers.count >= 2 {
+            let scrollScale = max(0.3, min(2.5, sensitivity)) * 6.0
+            // Dragging fingers upward yields positive Win32 WHEEL_DELTA (scroll up).
+            residualScroll += -avgDy * scrollScale
+            let wheel = Int(residualScroll.rounded(.towardZero))
+            if abs(wheel) >= 12 {
+                residualScroll -= Double(wheel)
+                let clampedWheel = Int16(max(-32767, min(32767, wheel)))
+                onMouseAction?(.scroll, 0, 0, clampedWheel)
+            }
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            fingers.removeValue(forKey: ObjectIdentifier(touch))
+        }
+        if fingers.isEmpty {
+            let elapsed = ProcessInfo.processInfo.systemUptime - gestureStartTime
+            if peakFingerCount == 1 && elapsed < 0.26 && maxTravel < 10.0 {
+                HapticEngine.shared.impact(.light)
+                onMouseAction?(.leftClick, 0, 0, 0)
+            } else if peakFingerCount == 2 && elapsed < 0.30 && maxTravel < 14.0 {
+                HapticEngine.shared.impact(.light)
+                onMouseAction?(.rightClick, 0, 0, 0)
+            }
+            resetGestureTracking()
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            fingers.removeValue(forKey: ObjectIdentifier(touch))
+        }
+        if fingers.isEmpty {
+            resetGestureTracking()
+        }
+    }
+
+    func resetTouches() {
+        fingers.removeAll()
+        resetGestureTracking()
+    }
+
+    private func resetGestureTracking() {
+        peakFingerCount = 0
+        maxTravel = 0
+        residualX = 0
+        residualY = 0
+        residualScroll = 0
+        setActive(false)
+    }
+
+    private func setActive(_ active: Bool) {
+        if lastReportedActive != active {
+            lastReportedActive = active
+            DispatchQueue.main.async { [weak self] in
+                self?.onActiveChange?(active)
+            }
         }
     }
 }

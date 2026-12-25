@@ -65,6 +65,9 @@ public enum PacketType: UInt8, Codable, Sendable {
     case reset = 0x04
     case hello = 0x05
     case rumble = 0x06
+    case mouse = 0x07
+    case systemCmd = 0x08
+    case systemStatus = 0x09
 
     public var wireName: String {
         switch self {
@@ -74,8 +77,23 @@ public enum PacketType: UInt8, Codable, Sendable {
         case .reset: return "reset"
         case .hello: return "hello"
         case .rumble: return "rumble"
+        case .mouse: return "mouse"
+        case .systemCmd: return "system_cmd"
+        case .systemStatus: return "system_status"
         }
     }
+}
+
+public enum MouseAction: UInt8, Codable, Sendable {
+    case move = 0
+    case leftClick = 1
+    case rightClick = 2
+    case scroll = 3
+}
+
+public enum SystemCommand: UInt8, Codable, Sendable {
+    case gameBar = 1
+    case toggleGameMode = 2
 }
 
 /// Xbox 360 / XInput compatible 16-bit button bitmask.
@@ -280,6 +298,9 @@ public struct GamepadPacket: Equatable, Sendable {
             case "reset": packetType = .reset
             case "hello": packetType = .hello
             case "rumble": packetType = .rumble
+            case "mouse": packetType = .mouse
+            case "system_cmd": packetType = .systemCmd
+            case "system_status": packetType = .systemStatus
             default: packetType = .state
             }
             let transportRaw = (json["transport"] as? String ?? "wifiUDP").lowercased()

@@ -208,6 +208,17 @@ struct SettingsSheetView: View {
                         Slider(value: $settings.localDeadzone, in: 0.0...0.25, step: 0.01)
                             .tint(.cyan)
                     }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Touchpad Sensitivity")
+                            Spacer()
+                            Text(String(format: "%.1fx", settings.touchpadSensitivity))
+                                .font(.system(.body, design: .monospaced))
+                                .foregroundColor(.cyan)
+                        }
+                        Slider(value: $settings.touchpadSensitivity, in: 0.3...2.5, step: 0.1)
+                            .tint(.cyan)
+                    }
                 }
 
                 Section("PC Audio Stream") {

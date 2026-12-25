@@ -10,6 +10,8 @@ import threading
 import time
 from collections.abc import Callable
 
+from audio_router import AudioRouteManager
+
 logger = logging.getLogger(__name__)
 
 AUDIO_PORT = 5008
@@ -50,10 +52,16 @@ class AudioUDPServer:
         host: str = "0.0.0.0",
         port: int = AUDIO_PORT,
         on_status: Callable[[str], None] | None = None,
+        mute_pc_speakers: bool = True,
+        on_route_hint: Callable[[str | None], None] | None = None,
+        route_manager: AudioRouteManager | None = None,
     ) -> None:
         self.host = host
         self.port = port
         self._on_status = on_status
+        self._on_route_hint = on_route_hint
+        self._mute_pc_speakers = bool(mute_pc_speakers)
+        self._route_manager = route_manager or AudioRouteManager()
         self._sock: socket.socket | None = None
         self._running = threading.Event()
         self._capture_stop = threading.Event()
@@ -64,6 +72,16 @@ class AudioUDPServer:
         self._client: tuple[str, int] | None = None
         self._client_lock = threading.Lock()
         self._sequence = 0
+
+    def set_mute_pc_speakers(self, enabled: bool) -> None:
+        """Toggle automatic PC speaker muting via virtual audio routing."""
+        self._mute_pc_speakers = bool(enabled)
+        if not self._mute_pc_speakers:
+            self._route_manager.restore()
+            self._set_route_hint(None)
+        elif self._capture_thread is not None and self._capture_thread.is_alive():
+            # Restart capture worker so routing takes effect immediately.
+            self._start_audio_workers()
 
     def start(self) -> None:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -154,6 +172,7 @@ class AudioUDPServer:
                 thread.join(timeout=1.0)
         self._capture_thread = None
         self._send_thread = None
+        self._route_manager.restore()
         while True:
             try:
                 self._capture_queue.get_nowait()
@@ -161,14 +180,37 @@ class AudioUDPServer:
                 break
 
     def _capture_loop(self) -> None:
+        switched_route = False
         try:
+            capture_name: str | None = None
+            if self._mute_pc_speakers:
+                switched_route, capture_name, hint = self._route_manager.activate_virtual_route()
+                self._set_route_hint(hint)
+                if switched_route:
+                    # Give Windows a brief moment to finish switching the default render endpoint.
+                    if self._capture_stop.wait(timeout=0.2):
+                        return
+            else:
+                self._set_route_hint(None)
+
             import numpy as np
             import soundcard as sc
 
-            speaker = sc.default_speaker()
-            loopback = sc.get_microphone(id=str(speaker.name), include_loopback=True)
+            loopback = None
+            if capture_name:
+                try:
+                    loopback = sc.get_microphone(id=str(capture_name), include_loopback=True)
+                except Exception:
+                    logger.debug(
+                        "Loopback lookup by name '%s' failed; using default.", capture_name
+                    )
+            if loopback is None:
+                speaker = sc.default_speaker()
+                loopback = sc.get_microphone(id=str(speaker.name), include_loopback=True)
+                capture_name = str(speaker.name)
             logger.info(
-                "Capturing continuous Windows loopback audio at %d Hz stereo.",
+                "Capturing continuous Windows loopback audio from '%s' at %d Hz stereo.",
+                capture_name,
                 AUDIO_SAMPLE_RATE,
             )
             streaming_status_sent = False
@@ -203,7 +245,8 @@ class AudioUDPServer:
                         except queue.Full:
                             pass
                     if not streaming_status_sent:
-                        self._set_status("Streaming")
+                        status_label = "Streaming (PC muted)" if switched_route else "Streaming"
+                        self._set_status(status_label)
                         streaming_status_sent = True
         except Exception as exc:
             if self._capture_stop.is_set() or not self._running.is_set():
@@ -216,6 +259,8 @@ class AudioUDPServer:
             if client is not None:
                 error_message = str(exc).encode("utf-8", errors="replace")[:200]
                 self._send_control(AUDIO_ERROR + error_message, client)
+        finally:
+            self._route_manager.restore()
 
     def _send_loop(self) -> None:
         try:
@@ -275,9 +320,14 @@ class AudioUDPServer:
         if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(timeout=1.0)
         self._stop_audio_workers()
+        self._route_manager.restore()
         self._thread = None
         self._set_status("Idle")
 
     def _set_status(self, status: str) -> None:
         if self._on_status is not None:
             self._on_status(status)
+
+    def _set_route_hint(self, hint: str | None) -> None:
+        if self._on_route_hint is not None:
+            self._on_route_hint(hint)

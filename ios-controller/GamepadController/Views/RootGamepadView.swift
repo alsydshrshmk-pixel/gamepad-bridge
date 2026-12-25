@@ -47,18 +47,38 @@ struct RootGamepadView: View {
                 isEditing: isEditingLayout,
                 selectedControl: $selectedControl,
                 resetToken: resetToken,
+                touchpadSensitivity: settings.touchpadSensitivity,
                 onStateChange: { newState, urgent in
                     controllerState = newState
                     transport.sendState(newState, urgent: urgent)
+                },
+                onTouchpadMouse: { action, dx, dy, scroll in
+                    transport.sendMouse(action: action, dx: dx, dy: dy, scroll: scroll)
                 }
             )
             .ignoresSafeArea(.keyboard)
 
             // Compact top status bar
-            VStack {
+            VStack(spacing: 6) {
                 TopStatusBarView(
                     transport: transport,
                     isEditingLayout: isEditingLayout,
+                    isAudioStreaming: settings.streamPCAudio,
+                    onToggleAudioStream: {
+                        settings.streamPCAudio.toggle()
+                        HapticEngine.shared.selection()
+                        transport.showToast(
+                            settings.streamPCAudio ? "PC Audio: ON" : "PC Audio: OFF"
+                        )
+                    },
+                    onGameBarTap: {
+                        HapticEngine.shared.impact(.light)
+                        transport.sendSystemCommand(.gameBar)
+                    },
+                    onToggleGameMode: {
+                        HapticEngine.shared.impact(.medium)
+                        transport.sendSystemCommand(.toggleGameMode)
+                    },
                     onReconnect: {
                         resetInputsAndNotify()
                         transport.connect(using: settings)
@@ -77,8 +97,27 @@ struct RootGamepadView: View {
                     }
                 )
                 .padding(.top, 8)
+
+                if let toast = transport.gameModeToast {
+                    Text(toast)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(Color.black.opacity(0.75))
+                                .overlay(
+                                    Capsule().stroke(HUDTheme.accentCyan.opacity(0.45), lineWidth: 0.8)
+                                )
+                        )
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        .allowsHitTesting(false)
+                }
+
                 Spacer()
             }
+            .animation(.easeOut(duration: 0.18), value: transport.gameModeToast)
 
             // Floating inspector bar during Edit Layout mode
             if isEditingLayout {

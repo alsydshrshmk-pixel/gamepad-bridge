@@ -7,10 +7,13 @@ struct ControllerCanvasView: View {
     let isEditing: Bool
     @Binding var selectedControl: ControlID
     let resetToken: Int
+    let touchpadSensitivity: Double
     let onStateChange: (ControllerState, Bool) -> Void
+    let onTouchpadMouse: (MouseAction, Int16, Int16, Int16) -> Void
 
     @State private var dragStartCenter: [ControlID: CGPoint] = [:]
     @State private var pinchStartScale: [ControlID: Double] = [:]
+    @State private var isTouchpadActive = false
 
     var body: some View {
         GeometryReader { geo in
@@ -92,7 +95,8 @@ struct ControllerCanvasView: View {
                             state: controllerState,
                             usePlayStationLabels: usePlayStationLabels,
                             isEditing: false,
-                            isSelected: false
+                            isSelected: false,
+                            isTouchpadActive: item.controlID == .touchpad && isTouchpadActive
                         )
                         .position(center)
                         .allowsHitTesting(false)
@@ -108,6 +112,23 @@ struct ControllerCanvasView: View {
                         onStateChange: onStateChange
                     )
                     .frame(width: size.width, height: size.height)
+
+                    // Dedicated isolated touch surface for the PS4-style center touchpad.
+                    let touchpadItem = layoutStore.item(for: .touchpad)
+                    if touchpadItem.isVisible {
+                        let padFrame = touchpadItem.frame(in: size)
+                        TouchpadSurfaceView(
+                            sensitivity: touchpadSensitivity,
+                            resetToken: resetToken,
+                            onMouseAction: onTouchpadMouse,
+                            onActiveChange: { active in
+                                isTouchpadActive = active
+                            }
+                        )
+                        .frame(width: padFrame.width, height: padFrame.height)
+                        .position(x: padFrame.midX, y: padFrame.midY)
+                        .zIndex(5)
+                    }
                 }
             }
             .coordinateSpace(name: "canvas")

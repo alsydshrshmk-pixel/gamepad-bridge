@@ -19,6 +19,7 @@ struct ControlVisualView: View {
     let usePlayStationLabels: Bool
     let isEditing: Bool
     let isSelected: Bool
+    var isTouchpadActive: Bool = false
 
     var body: some View {
         let base = item.controlID.baseSize
@@ -82,6 +83,8 @@ struct ControlVisualView: View {
                     icon: "line.3.horizontal",
                     isActive: state.buttons.contains(.start)
                 )
+            case .touchpad:
+                TouchpadControlView(isActive: isTouchpadActive)
             }
         }
         .frame(width: base.width, height: base.height)
@@ -373,5 +376,71 @@ struct ThumbClickControlView: View {
             y: isActive ? 0 : 2
         )
         .animation(.easeOut(duration: 0.06), value: isActive)
+    }
+}
+
+struct TouchpadControlView: View {
+    let isActive: Bool
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.08, green: 0.10, blue: 0.15).opacity(0.92),
+                            Color(red: 0.04, green: 0.055, blue: 0.09).opacity(0.94),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(
+                            isActive ? HUDTheme.accentCyan.opacity(0.85) : Color.white.opacity(0.18),
+                            lineWidth: isActive ? 1.8 : 1.1
+                        )
+                )
+
+            // Subtle DualShock 4 top light-bar strip
+            VStack {
+                Capsule()
+                    .fill(isActive ? HUDTheme.accentCyan : HUDTheme.accentCyan.opacity(0.32))
+                    .frame(width: 68, height: 2.5)
+                    .shadow(color: isActive ? HUDTheme.accentCyan.opacity(0.9) : .clear, radius: 5)
+                    .padding(.top, 8)
+                Spacer()
+                HStack(spacing: 6) {
+                    Image(systemName: "hand.point.up.left.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("TOUCHPAD")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .tracking(1.2)
+                }
+                .foregroundColor(isActive ? .white.opacity(0.9) : .white.opacity(0.34))
+                .padding(.bottom, 10)
+            }
+
+            // Subtle dotted texture across center
+            VStack(spacing: 10) {
+                ForEach(0..<3, id: \.self) { _ in
+                    HStack(spacing: 12) {
+                        ForEach(0..<7, id: \.self) { _ in
+                            Circle()
+                                .fill(Color.white.opacity(isActive ? 0.14 : 0.06))
+                                .frame(width: 2.2, height: 2.2)
+                        }
+                    }
+                }
+            }
+            .offset(y: -2)
+        }
+        .shadow(
+            color: isActive ? HUDTheme.accentCyan.opacity(0.35) : .black.opacity(0.42),
+            radius: isActive ? 12 : 8,
+            y: 3
+        )
+        .animation(.easeOut(duration: 0.08), value: isActive)
     }
 }

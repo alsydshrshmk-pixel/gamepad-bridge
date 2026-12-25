@@ -208,3 +208,191 @@ def test_udp_rumble_packet_forward() -> None:
             assert pkt.right_trigger == 140
     finally:
         server.stop()
+
+
+class _FakePCInput:
+    def __init__(self) -> None:
+        self.events: list[tuple[object, ...]] = []
+        self.game_mode_enabled = True
+
+    def move_mouse(self, dx: int, dy: int) -> None:
+        self.events.append(("move", dx, dy))
+
+    def left_click(self) -> None:
+        self.events.append(("left_click",))
+
+    def right_click(self) -> None:
+        self.events.append(("right_click",))
+
+    def scroll_wheel(self, delta: int) -> None:
+        self.events.append(("scroll", delta))
+
+    def send_game_bar(self) -> tuple[bool, str]:
+        self.events.append(("game_bar",))
+        return True, "Opened Game Bar"
+
+    def toggle_game_mode(self) -> tuple[bool, bool, str]:
+        self.game_mode_enabled = not self.game_mode_enabled
+        self.events.append(("toggle_game_mode", self.game_mode_enabled))
+        return True, self.game_mode_enabled, f"Game Mode: {self.game_mode_enabled}"
+
+
+def test_mouse_and_system_cmd_packets_bypass_sequence() -> None:
+    from server import PacketProcessor
+
+    from protocol import MouseAction, SystemCommand
+
+    sink = DryRunGamepadSink(deadzone=0.08, log_changes=False)
+    fake_input = _FakePCInput()
+    proc = PacketProcessor(sink=sink, timeout_seconds=1.5, pc_input=fake_input)
+
+    # Establish gamepad sequence at 50
+    state_pkt = GamepadPacket(sequence=50, timestamp_us=100, buttons=int(ButtonFlag.A))
+    accepted, _, _ = proc.handle_raw(state_pkt.to_binary())
+    assert accepted is not None and proc.stats.accepted == 1
+
+    # MOUSE packets with lower sequence numbers must still execute immediately.
+    move_pkt = GamepadPacket(
+        sequence=1,
+        timestamp_us=101,
+        packet_type=PacketType.MOUSE,
+        flags=int(MouseAction.MOVE),
+        left_stick_x=15,
+        left_stick_y=-12,
+    )
+    left_pkt = GamepadPacket(
+        sequence=1,
+        timestamp_us=102,
+        packet_type=PacketType.MOUSE,
+        flags=int(MouseAction.LEFT_CLICK),
+    )
+    right_pkt = GamepadPacket(
+        sequence=2,
+        timestamp_us=103,
+        packet_type=PacketType.MOUSE,
+        flags=int(MouseAction.RIGHT_CLICK),
+    )
+    scroll_pkt = GamepadPacket(
+        sequence=3,
+        timestamp_us=104,
+        packet_type=PacketType.MOUSE,
+        flags=int(MouseAction.SCROLL),
+        right_stick_y=120,
+    )
+    for pkt in (move_pkt, left_pkt, right_pkt, scroll_pkt):
+        res, _, reply = proc.handle_raw(pkt.to_binary())
+        assert res is not None and reply is None
+    assert proc.stats.mouse_events == 4
+
+    # Game Bar (short tap -> Win+G)
+    gb_pkt = GamepadPacket(
+        sequence=10,
+        timestamp_us=200,
+        packet_type=PacketType.SYSTEM_CMD,
+        flags=int(SystemCommand.GAME_BAR),
+    )
+    _, is_json, reply = proc.handle_raw(gb_pkt.to_json())
+    assert is_json and reply is not None
+    status_gb, _ = decode_packet(reply)
+    assert status_gb.packet_type == PacketType.SYSTEM_STATUS
+    assert status_gb.flags == int(SystemCommand.GAME_BAR)
+    assert status_gb.right_trigger == 1
+
+    # Game Mode toggle (long press -> flips registry state ON -> OFF -> ON)
+    gm_pkt = GamepadPacket(
+        sequence=11,
+        timestamp_us=300,
+        packet_type=PacketType.SYSTEM_CMD,
+        flags=int(SystemCommand.TOGGLE_GAME_MODE),
+    )
+    _, _, reply_off = proc.handle_raw(gm_pkt.to_binary())
+    assert reply_off is not None
+    st_off, _ = decode_packet(reply_off)
+    assert st_off.packet_type == PacketType.SYSTEM_STATUS
+    assert st_off.left_trigger == 0  # OFF
+    assert st_off.right_trigger == 1
+
+    _, _, reply_on = proc.handle_raw(gm_pkt.to_binary())
+    assert reply_on is not None
+    st_on, _ = decode_packet(reply_on)
+    assert st_on.left_trigger == 1  # ON
+    assert st_on.right_trigger == 1
+
+    assert fake_input.events == [
+        ("move", 15, -12),
+        ("left_click",),
+        ("right_click",),
+        ("scroll", 120),
+        ("game_bar",),
+        ("toggle_game_mode", False),
+        ("toggle_game_mode", True),
+    ]
+    assert proc.stats.system_cmds == 3
+    # Confirm gamepad sequence validator was unaffected.
+    assert proc.validator.last_sequence == 50
+
+
+class _FakeAudioBackend:
+    def __init__(self, default_id: str, devices: list[tuple[str, str]]) -> None:
+        from audio_router import RenderDevice
+
+        self.devices = [RenderDevice(device_id=d_id, name=name) for d_id, name in devices]
+        self.default_id = default_id
+        self.switches: list[str] = []
+
+    def get_default_render_device(self):
+        return next((d for d in self.devices if d.device_id == self.default_id), None)
+
+    def list_render_devices(self):
+        return list(self.devices)
+
+    def set_default_render_device(self, device_id: str) -> bool:
+        if not any(d.device_id == device_id for d in self.devices):
+            return False
+        self.default_id = device_id
+        self.switches.append(device_id)
+        return True
+
+
+def test_audio_router_virtual_sink_switch_and_restore() -> None:
+    from audio_router import VB_CABLE_HINT, AudioRouteManager, is_virtual_audio_sink
+
+    assert is_virtual_audio_sink("CABLE Input (VB-Audio Virtual Cable)") is True
+    assert is_virtual_audio_sink("VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)") is True
+    assert is_virtual_audio_sink("CABLE Output (VB-Audio Virtual Cable)") is False
+    assert is_virtual_audio_sink("Realtek High Definition Audio Speakers") is False
+
+    # Case 1: virtual cable installed -> switches & idempotently restores
+    backend = _FakeAudioBackend(
+        default_id="speakers-1",
+        devices=[
+            ("speakers-1", "Speakers (Realtek Audio)"),
+            ("vb-in-1", "CABLE Input (VB-Audio Virtual Cable)"),
+        ],
+    )
+    mgr = AudioRouteManager(backend=backend)
+    switched, target_name, hint = mgr.activate_virtual_route()
+    assert switched is True
+    assert target_name == "CABLE Input (VB-Audio Virtual Cable)"
+    assert hint is None
+    assert backend.default_id == "vb-in-1"
+    assert mgr.is_switched is True
+
+    assert mgr.restore() is True
+    assert backend.default_id == "speakers-1"
+    assert mgr.is_switched is False
+    # Second restore is a safe no-op
+    assert mgr.restore() is False
+    assert backend.switches == ["vb-in-1", "speakers-1"]
+
+    # Case 2: no virtual cable -> stays on speakers and returns non-blocking hint
+    no_vb_backend = _FakeAudioBackend(
+        default_id="speakers-1",
+        devices=[("speakers-1", "Speakers (Realtek Audio)")],
+    )
+    mgr_no_vb = AudioRouteManager(backend=no_vb_backend)
+    switched, target_name, hint = mgr_no_vb.activate_virtual_route()
+    assert switched is False
+    assert target_name == "Speakers (Realtek Audio)"
+    assert hint == VB_CABLE_HINT
+    assert no_vb_backend.switches == []
