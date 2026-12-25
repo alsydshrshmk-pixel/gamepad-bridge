@@ -329,6 +329,7 @@ final class AudioStreamService: ObservableObject {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? session.setPreferredSampleRate(Self.sampleRate)
+        try? session.setPreferredIOBufferDuration(0.005)
         try session.setActive(true)
         audioSessionActive = true
 
@@ -430,11 +431,15 @@ private enum AudioStreamError: LocalizedError {
 }
 
 private final class StereoAudioRingBuffer {
-    private let lock = NSLock()
-    private let fadeFrames = 48
+    private var lock = os_unfair_lock()
+    private let capacity: Int
+    private let mask: Int
+    private let fadeFrames = 64
     private let maxBufferedFrames: Int
-    private var left: [Float]
-    private var right: [Float]
+    private let left: UnsafeMutablePointer<Float>
+    private let right: UnsafeMutablePointer<Float>
+    private let pendingLeft: UnsafeMutablePointer<Float>
+    private let pendingRight: UnsafeMutablePointer<Float>
     private var readIndex = 0
     private var writeIndex = 0
     private var frameCount = 0
@@ -444,27 +449,103 @@ private final class StereoAudioRingBuffer {
     private var fadeInRemaining = 0
 
     init(capacity: Int, maxBufferedFrames: Int) {
-        let frameCapacity = max(capacity, 1)
-        self.maxBufferedFrames = min(max(maxBufferedFrames, 1), frameCapacity)
-        left = Array(repeating: 0, count: frameCapacity)
-        right = Array(repeating: 0, count: frameCapacity)
+        // Round capacity up to a power of two so wrap-around uses bitwise `& mask`.
+        var powerOfTwo = 1024
+        while powerOfTwo < capacity {
+            powerOfTwo <<= 1
+        }
+        self.capacity = powerOfTwo
+        self.mask = powerOfTwo - 1
+        self.maxBufferedFrames = min(max(maxBufferedFrames, 1), powerOfTwo - 1)
+        left = .allocate(capacity: powerOfTwo)
+        left.initialize(repeating: 0, count: powerOfTwo)
+        right = .allocate(capacity: powerOfTwo)
+        right.initialize(repeating: 0, count: powerOfTwo)
+        pendingLeft = .allocate(capacity: AudioStreamService.packetFrames)
+        pendingLeft.initialize(repeating: 0, count: AudioStreamService.packetFrames)
+        pendingRight = .allocate(capacity: AudioStreamService.packetFrames)
+        pendingRight.initialize(repeating: 0, count: AudioStreamService.packetFrames)
+    }
+
+    deinit {
+        left.deinitialize(count: capacity)
+        left.deallocate()
+        right.deinitialize(count: capacity)
+        right.deallocate()
+        pendingLeft.deinitialize(count: AudioStreamService.packetFrames)
+        pendingLeft.deallocate()
+        pendingRight.deinitialize(count: AudioStreamService.packetFrames)
+        pendingRight.deallocate()
     }
 
     func write(pcm: Data) {
+        let count = AudioStreamService.packetFrames
         guard pcm.count == AudioStreamService.packetBytes else { return }
+
+        // Convert Int16 stereo -> Float32 completely outside any lock.
+        let scale: Float = 1.0 / 32768.0
         pcm.withUnsafeBytes { rawBuffer in
             guard let bytes = rawBuffer.bindMemory(to: UInt8.self).baseAddress else { return }
-            lock.lock()
-            defer { lock.unlock() }
-            for frame in 0..<AudioStreamService.packetFrames {
-                let offset = frame * 4
+            for frame in 0..<count {
+                let offset = frame &<< 2
                 let leftBits = UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
                 let rightBits = UInt16(bytes[offset + 2]) | (UInt16(bytes[offset + 3]) << 8)
-                let leftSample = Float(Int16(bitPattern: leftBits)) / 32768
-                let rightSample = Float(Int16(bitPattern: rightBits)) / 32768
-                append(left: leftSample, right: rightSample)
+                pendingLeft[frame] = Float(Int16(bitPattern: leftBits)) * scale
+                pendingRight[frame] = Float(Int16(bitPattern: rightBits)) * scale
             }
         }
+
+        // Snapshot write position and reserve room with a tiny index-only lock.
+        os_unfair_lock_lock(&lock)
+        let currentCount = frameCount
+        let available = maxBufferedFrames - currentCount
+        if available <= 0 {
+            // Advance readIndex to drop the oldest excess frames (bounded latency).
+            let overflow = count
+            readIndex = (readIndex + overflow) & mask
+            frameCount = max(0, currentCount - overflow)
+        }
+        let startWrite = writeIndex
+        let writable = min(count, maxBufferedFrames - frameCount)
+        let needFadeIn = fadeInRemaining
+        if needFadeIn > 0 {
+            fadeInRemaining = max(0, needFadeIn - writable)
+        }
+        os_unfair_lock_unlock(&lock)
+
+        guard writable > 0 else { return }
+
+        // Copy samples completely outside the lock (SPSC ownership of reserved slots).
+        if needFadeIn > 0 {
+            var remaining = needFadeIn
+            for i in 0..<writable {
+                let slot = (startWrite + i) & mask
+                if remaining > 0 {
+                    let gain = 1.0 - Float(remaining) / Float(fadeFrames)
+                    left[slot] = pendingLeft[i] * gain
+                    right[slot] = pendingRight[i] * gain
+                    remaining -= 1
+                } else {
+                    left[slot] = pendingLeft[i]
+                    right[slot] = pendingRight[i]
+                }
+            }
+        } else {
+            let firstChunk = min(writable, capacity - startWrite)
+            left.advanced(by: startWrite).update(from: pendingLeft, count: firstChunk)
+            right.advanced(by: startWrite).update(from: pendingRight, count: firstChunk)
+            let secondChunk = writable - firstChunk
+            if secondChunk > 0 {
+                left.update(from: pendingLeft.advanced(by: firstChunk), count: secondChunk)
+                right.update(from: pendingRight.advanced(by: firstChunk), count: secondChunk)
+            }
+        }
+
+        // Publish newly written frames.
+        os_unfair_lock_lock(&lock)
+        writeIndex = (startWrite + writable) & mask
+        frameCount = min(capacity - 1, frameCount + writable)
+        os_unfair_lock_unlock(&lock)
     }
 
     func render(
@@ -472,49 +553,54 @@ private final class StereoAudioRingBuffer {
         right rightOutput: UnsafeMutablePointer<Float>,
         frameCount frames: Int
     ) {
-        lock.lock()
-        defer { lock.unlock() }
-        for frame in 0..<frames {
-            if frameCount > 0 {
-                let leftSample = left[readIndex]
-                let rightSample = right[readIndex]
-                readIndex = (readIndex + 1) % left.count
-                frameCount -= 1
-                lastLeft = leftSample
-                lastRight = rightSample
-                fadeOutRemaining = fadeFrames
-                leftOutput[frame] = leftSample
-                rightOutput[frame] = rightSample
-            } else if fadeOutRemaining > 0 {
-                let gain = Float(fadeOutRemaining) / Float(fadeFrames)
-                leftOutput[frame] = lastLeft * gain
-                rightOutput[frame] = lastRight * gain
-                fadeOutRemaining -= 1
+        // Claim available frames with a tiny index-only critical section.
+        os_unfair_lock_lock(&lock)
+        let toCopy = min(frames, frameCount)
+        let startRead = readIndex
+        if toCopy > 0 {
+            readIndex = (startRead + toCopy) & mask
+            frameCount -= toCopy
+        }
+        os_unfair_lock_unlock(&lock)
+
+        // Copy claimed frames completely outside the lock.
+        if toCopy > 0 {
+            let firstChunk = min(toCopy, capacity - startRead)
+            leftOutput.update(from: left.advanced(by: startRead), count: firstChunk)
+            rightOutput.update(from: right.advanced(by: startRead), count: firstChunk)
+            let secondChunk = toCopy - firstChunk
+            if secondChunk > 0 {
+                leftOutput.advanced(by: firstChunk).update(from: left, count: secondChunk)
+                rightOutput.advanced(by: firstChunk).update(from: right, count: secondChunk)
+            }
+            lastLeft = leftOutput[toCopy - 1]
+            lastRight = rightOutput[toCopy - 1]
+            fadeOutRemaining = fadeFrames
+        }
+
+        if toCopy < frames {
+            // Smooth underrun fade-out to silence (no hard click).
+            var localFadeOut = fadeOutRemaining
+            var triggeredFadeIn = false
+            for frame in toCopy..<frames {
+                if localFadeOut > 0 {
+                    let gain = Float(localFadeOut) / Float(fadeFrames)
+                    leftOutput[frame] = lastLeft * gain
+                    rightOutput[frame] = lastRight * gain
+                    localFadeOut -= 1
+                    triggeredFadeIn = true
+                } else {
+                    leftOutput[frame] = 0
+                    rightOutput[frame] = 0
+                    triggeredFadeIn = true
+                }
+            }
+            fadeOutRemaining = localFadeOut
+            if triggeredFadeIn {
+                os_unfair_lock_lock(&lock)
                 fadeInRemaining = fadeFrames
-            } else {
-                leftOutput[frame] = 0
-                rightOutput[frame] = 0
-                fadeInRemaining = fadeFrames
+                os_unfair_lock_unlock(&lock)
             }
         }
-    }
-
-    private func append(left leftSample: Float, right rightSample: Float) {
-        var outputLeft = leftSample
-        var outputRight = rightSample
-        if fadeInRemaining > 0 {
-            let gain = 1 - Float(fadeInRemaining) / Float(fadeFrames)
-            outputLeft *= gain
-            outputRight *= gain
-            fadeInRemaining -= 1
-        }
-        if frameCount >= maxBufferedFrames {
-            readIndex = (readIndex + 1) % left.count
-            frameCount -= 1
-        }
-        left[writeIndex] = outputLeft
-        right[writeIndex] = outputRight
-        writeIndex = (writeIndex + 1) % left.count
-        frameCount += 1
     }
 }

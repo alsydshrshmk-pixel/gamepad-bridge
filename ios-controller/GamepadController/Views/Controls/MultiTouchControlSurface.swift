@@ -184,8 +184,12 @@ final class TouchCaptureUIView: UIView {
                 next.buttons.insert(.rightShoulder)
             case .l2:
                 next.leftTrigger = 1.0
+            case .l3:
+                next.buttons.insert(.leftThumb)
             case .r2:
                 next.rightTrigger = 1.0
+            case .r3:
+                next.buttons.insert(.rightThumb)
             case .select:
                 next.buttons.insert(.back)
             case .start:

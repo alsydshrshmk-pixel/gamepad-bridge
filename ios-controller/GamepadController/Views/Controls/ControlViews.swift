@@ -46,6 +46,11 @@ struct ControlVisualView: View {
                     fillAmount: state.leftTrigger,
                     isTrigger: true
                 )
+            case .l3:
+                ThumbClickControlView(
+                    label: usePlayStationLabels ? "L3" : "LS",
+                    isActive: state.buttons.contains(.leftThumb)
+                )
             case .r1:
                 ShoulderControlView(
                     label: usePlayStationLabels ? "R1" : "RB",
@@ -59,6 +64,11 @@ struct ControlVisualView: View {
                     isActive: state.rightTrigger > 0.05,
                     fillAmount: state.rightTrigger,
                     isTrigger: true
+                )
+            case .r3:
+                ThumbClickControlView(
+                    label: usePlayStationLabels ? "R3" : "RS",
+                    isActive: state.buttons.contains(.rightThumb)
                 )
             case .select:
                 MenuPillControlView(
@@ -333,5 +343,35 @@ struct AnalogStickControlView: View {
             .offset(x: stick.x * 34, y: -stick.y * 34)
             .shadow(color: isMoved ? HUDTheme.accentCyan.opacity(0.55) : .black.opacity(0.5), radius: isMoved ? 10 : 6, y: 3)
         }
+    }
+}
+
+struct ThumbClickControlView: View {
+    let label: String
+    let isActive: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(isActive ? HUDTheme.accentCyan.opacity(0.42) : HUDTheme.glassFill)
+                .overlay(
+                    Circle()
+                        .stroke(
+                            isActive ? HUDTheme.accentCyan : HUDTheme.glassBorder,
+                            lineWidth: isActive ? 2.0 : 1.3
+                        )
+                )
+            Text(label)
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundColor(isActive ? .white : Color.white.opacity(0.88))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scaleEffect(isActive ? 0.90 : 1.0)
+        .shadow(
+            color: isActive ? HUDTheme.accentCyan.opacity(0.75) : .black.opacity(0.35),
+            radius: isActive ? 10 : 5,
+            y: isActive ? 0 : 2
+        )
+        .animation(.easeOut(duration: 0.06), value: isActive)
     }
 }

@@ -13,137 +13,166 @@ struct EditLayoutInspectorView: View {
     var body: some View {
         let item = layoutStore.item(for: selectedControl)
         VStack(spacing: 8) {
-            // Top row: Saved game profiles + presets + snap-to-grid + reset + save/done
-            HStack(spacing: 6) {
-                Menu {
-                    Button {
-                        newProfileName = ""
-                        showSaveAsAlert = true
-                    } label: {
-                        Label("Save Current As New Game…", systemImage: "plus.circle")
-                    }
-
-                    if let active = layoutStore.activeProfile {
+            // Top row: scrollable Saved game profiles + direct Save button + presets + actions
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Menu {
                         Button {
-                            renameProfileText = active.name
-                            showRenameAlert = true
+                            newProfileName = ""
+                            showSaveAsAlert = true
                         } label: {
-                            Label("Rename \"\(active.name)\"", systemImage: "pencil")
+                            Label("Save Current As New Game…", systemImage: "plus.circle")
                         }
-                        Button(role: .destructive) {
-                            layoutStore.deleteProfile(active.id)
-                            HapticEngine.shared.impact(.medium)
-                        } label: {
-                            Label("Delete \"\(active.name)\"", systemImage: "trash")
-                        }
-                    }
 
-                    if !layoutStore.savedProfiles.isEmpty {
-                        Divider()
-                        ForEach(layoutStore.savedProfiles) { profile in
+                        if let active = layoutStore.activeProfile {
                             Button {
-                                layoutStore.loadProfile(byID: profile.id)
-                                HapticEngine.shared.selection()
+                                layoutStore.updateActiveProfile()
+                                HapticEngine.shared.impact(.light)
                             } label: {
-                                if layoutStore.activeProfileID == profile.id {
-                                    Label(profile.name, systemImage: "checkmark")
-                                } else {
-                                    Text(profile.name)
+                                Label("Overwrite \"\(active.name)\"", systemImage: "arrow.down.doc")
+                            }
+                            Button {
+                                renameProfileText = active.name
+                                showRenameAlert = true
+                            } label: {
+                                Label("Rename \"\(active.name)\"", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) {
+                                layoutStore.deleteProfile(active.id)
+                                HapticEngine.shared.impact(.medium)
+                            } label: {
+                                Label("Delete \"\(active.name)\"", systemImage: "trash")
+                            }
+                        }
+
+                        if !layoutStore.savedProfiles.isEmpty {
+                            Divider()
+                            ForEach(layoutStore.savedProfiles) { profile in
+                                Button {
+                                    layoutStore.loadProfile(byID: profile.id)
+                                    HapticEngine.shared.selection()
+                                } label: {
+                                    if layoutStore.activeProfileID == profile.id {
+                                        Label(profile.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(profile.name)
+                                    }
                                 }
                             }
                         }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 10))
-                        Text(layoutStore.activeProfile?.name ?? "Saves")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 8))
-                    }
-                    .foregroundColor(layoutStore.activeProfile != nil ? .black : .white.opacity(0.9))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule().fill(
-                            layoutStore.activeProfile != nil
-                                ? HUDTheme.accentAmber
-                                : Color.white.opacity(0.14)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "folder.fill")
+                                .font(.system(size: 10))
+                            Text(layoutStore.activeProfile?.name ?? "Saves")
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 8))
+                        }
+                        .foregroundColor(layoutStore.activeProfile != nil ? .black : .white.opacity(0.9))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule().fill(
+                                layoutStore.activeProfile != nil
+                                    ? HUDTheme.accentAmber
+                                    : Color.white.opacity(0.14)
+                            )
                         )
-                    )
-                }
+                    }
 
-                ForEach(LayoutPreset.allCases) { preset in
+                    // Dedicated visible Save Game button
                     Button {
-                        layoutStore.applyPreset(preset)
+                        newProfileName = layoutStore.activeProfile?.name ?? ""
+                        showSaveAsAlert = true
                         HapticEngine.shared.selection()
                     } label: {
-                        Text(preset.rawValue)
+                        HStack(spacing: 3) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 10))
+                            Text("Save")
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                        }
+                        .foregroundColor(HUDTheme.accentCyan)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(HUDTheme.accentCyan.opacity(0.16))
+                                .overlay(Capsule().stroke(HUDTheme.accentCyan.opacity(0.45), lineWidth: 0.8))
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    ForEach(LayoutPreset.allCases) { preset in
+                        Button {
+                            layoutStore.applyPreset(preset)
+                            HapticEngine.shared.selection()
+                        } label: {
+                            Text(preset.rawValue)
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .foregroundColor(
+                                    layoutStore.activeProfileID == nil && layoutStore.activePreset == preset
+                                        ? .black
+                                        : .white.opacity(0.86)
+                                )
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(
+                                    Capsule().fill(
+                                        layoutStore.activeProfileID == nil && layoutStore.activePreset == preset
+                                            ? HUDTheme.accentCyan
+                                            : Color.white.opacity(0.10)
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        layoutStore.snapToGrid.toggle()
+                        HapticEngine.shared.selection()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "grid")
+                            Text("Snap")
+                        }
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundColor(layoutStore.snapToGrid ? HUDTheme.accentCyan : .white.opacity(0.75))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(layoutStore.snapToGrid ? HUDTheme.accentCyan.opacity(0.18) : Color.white.opacity(0.08))
+                                .overlay(Capsule().stroke(layoutStore.snapToGrid ? HUDTheme.accentCyan.opacity(0.5) : .clear, lineWidth: 0.8))
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        layoutStore.resetCurrentPreset()
+                        HapticEngine.shared.impact(.medium)
+                    } label: {
+                        Text("Reset")
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .foregroundColor(
-                                layoutStore.activeProfileID == nil && layoutStore.activePreset == preset
-                                    ? .black
-                                    : .white.opacity(0.86)
-                            )
+                            .foregroundColor(HUDTheme.accentCoral)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
-                            .background(
-                                Capsule().fill(
-                                    layoutStore.activeProfileID == nil && layoutStore.activePreset == preset
-                                        ? HUDTheme.accentCyan
-                                        : Color.white.opacity(0.10)
-                                )
-                            )
+                            .background(Capsule().fill(HUDTheme.accentCoral.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onSaveDone) {
+                        Text("Done")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(HUDTheme.accentGreen))
                     }
                     .buttonStyle(.plain)
                 }
-
-                Spacer(minLength: 4)
-
-                Button {
-                    layoutStore.snapToGrid.toggle()
-                    HapticEngine.shared.selection()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "grid")
-                        Text("Snap")
-                    }
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundColor(layoutStore.snapToGrid ? HUDTheme.accentCyan : .white.opacity(0.75))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule()
-                            .fill(layoutStore.snapToGrid ? HUDTheme.accentCyan.opacity(0.18) : Color.white.opacity(0.08))
-                            .overlay(Capsule().stroke(layoutStore.snapToGrid ? HUDTheme.accentCyan.opacity(0.5) : .clear, lineWidth: 0.8))
-                    )
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    layoutStore.resetCurrentPreset()
-                    HapticEngine.shared.impact(.medium)
-                } label: {
-                    Text("Reset")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundColor(HUDTheme.accentCoral)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(HUDTheme.accentCoral.opacity(0.14)))
-                }
-                .buttonStyle(.plain)
-
-                Button(action: onSaveDone) {
-                    Text("Done")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(HUDTheme.accentGreen))
-                }
-                .buttonStyle(.plain)
             }
 
             Divider().background(Color.white.opacity(0.12))

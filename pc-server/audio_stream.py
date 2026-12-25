@@ -7,6 +7,7 @@ import queue
 import socket
 import struct
 import threading
+import time
 from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,7 @@ _AUDIO_SAMPLE_BYTES = 2
 _AUDIO_PACKET_BYTES = AUDIO_PACKET_FRAMES * AUDIO_CHANNELS * _AUDIO_SAMPLE_BYTES
 _AUDIO_CAPTURE_BYTES = AUDIO_CAPTURE_FRAMES * AUDIO_CHANNELS * _AUDIO_SAMPLE_BYTES
 _AUDIO_CAPTURE_BLOCKSIZE = AUDIO_CAPTURE_FRAMES * 4
+_AUDIO_PACKET_INTERVAL_S = AUDIO_PACKET_FRAMES / AUDIO_SAMPLE_RATE
 _AUDIO_MAX_DATAGRAM_BYTES = 1200
 _AUDIO_QUEUE_BLOCKS = 16
 _AUDIO_HEADER = struct.Struct("!4sI")
@@ -66,6 +68,15 @@ class AudioUDPServer:
     def start(self) -> None:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 131_072)
+        except OSError:
+            pass
+        if hasattr(socket, "SIO_UDP_CONNRESET"):
+            try:
+                sock.ioctl(socket.SIO_UDP_CONNRESET, False)  # type: ignore[attr-defined]
+            except OSError:
+                pass
         sock.settimeout(0.2)
         sock.bind((self.host, self.port))
         self._sock = sock
@@ -215,14 +226,23 @@ class AudioUDPServer:
                     continue
                 if len(pcm) != _AUDIO_CAPTURE_BYTES:
                     raise RuntimeError(f"Unexpected captured audio block size: {len(pcm)}.")
-                for offset in range(0, len(pcm), _AUDIO_PACKET_BYTES):
+                block_start = time.monotonic()
+                packet_count = len(pcm) // _AUDIO_PACKET_BYTES
+                for index in range(packet_count):
                     if self._capture_stop.is_set() or not self._running.is_set():
                         return
+                    if index > 0 and self._capture_queue.empty():
+                        target = block_start + index * _AUDIO_PACKET_INTERVAL_S
+                        remaining = target - time.monotonic()
+                        if remaining > 0.0005:
+                            if self._capture_stop.wait(timeout=remaining):
+                                return
                     with self._client_lock:
                         client = self._client
                     sock = self._sock
                     if client is None or sock is None:
                         continue
+                    offset = index * _AUDIO_PACKET_BYTES
                     packet = pcm[offset : offset + _AUDIO_PACKET_BYTES]
                     sock.sendto(encode_audio_datagram(self._sequence, packet), client)
                     self._sequence = (self._sequence + 1) & 0xFFFFFFFF

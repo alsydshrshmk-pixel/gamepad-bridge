@@ -113,6 +113,14 @@ struct ControllerCanvasView: View {
             .coordinateSpace(name: "canvas")
             .frame(width: size.width, height: size.height)
             .clipped()
+            .onChange(of: layoutStore.activeProfileID) { _ in
+                dragStartCenter.removeAll()
+                pinchStartScale.removeAll()
+            }
+            .onChange(of: layoutStore.activePreset) { _ in
+                dragStartCenter.removeAll()
+                pinchStartScale.removeAll()
+            }
         }
     }
 }

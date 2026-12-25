@@ -8,8 +8,10 @@ enum ControlID: String, CaseIterable, Codable, Identifiable {
     case faceButtons
     case l1
     case l2
+    case l3
     case r1
     case r2
+    case r3
     case select
     case start
 
@@ -23,8 +25,10 @@ enum ControlID: String, CaseIterable, Codable, Identifiable {
         case .faceButtons: return "Face Buttons"
         case .l1: return "L1 / LB"
         case .l2: return "L2 / LT"
+        case .l3: return "L3 / LS"
         case .r1: return "R1 / RB"
         case .r2: return "R2 / RT"
+        case .r3: return "R3 / RS"
         case .select: return "Select"
         case .start: return "Start"
         }
@@ -38,6 +42,7 @@ enum ControlID: String, CaseIterable, Codable, Identifiable {
         case .faceButtons: return CGSize(width: 146, height: 146)
         case .l1, .r1: return CGSize(width: 96, height: 40)
         case .l2, .r2: return CGSize(width: 108, height: 44)
+        case .l3, .r3: return CGSize(width: 54, height: 54)
         case .select, .start: return CGSize(width: 78, height: 32)
         }
     }
@@ -182,12 +187,15 @@ final class LayoutStore: ObservableObject {
     }
 
     func applyPreset(_ preset: LayoutPreset) {
+        updateActiveProfile()
         suppressSave = true
         activePreset = preset
         activeProfileID = nil
         items = Self.presetItems(for: preset)
         suppressSave = false
         save()
+        saveProfiles()
+        objectWillChange.send()
     }
 
     func resetCurrentPreset() {
@@ -199,11 +207,24 @@ final class LayoutStore: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let clamped = items.map { $0.clampedCopy() }
+        if let existingIdx = savedProfiles.firstIndex(where: {
+            $0.name.compare(trimmed, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }) {
+            savedProfiles[existingIdx].name = trimmed
+            savedProfiles[existingIdx].items = clamped
+            savedProfiles[existingIdx].updatedAt = Date()
+            activeProfileID = savedProfiles[existingIdx].id
+            saveProfiles()
+            save()
+            objectWillChange.send()
+            return savedProfiles[existingIdx]
+        }
         let profile = SavedLayoutProfile(name: trimmed, items: clamped, updatedAt: Date())
         savedProfiles.append(profile)
         activeProfileID = profile.id
         saveProfiles()
         save()
+        objectWillChange.send()
         return profile
     }
 
@@ -212,7 +233,9 @@ final class LayoutStore: ObservableObject {
     }
 
     func loadProfile(byID id: UUID) {
-        updateActiveProfile()
+        if activeProfileID != id {
+            updateActiveProfile()
+        }
         guard let target = savedProfiles.first(where: { $0.id == id }) else { return }
         suppressSave = true
         activeProfileID = target.id
@@ -293,8 +316,10 @@ final class LayoutStore: ObservableObject {
             return [
                 ControlLayoutItem(controlID: .l2, relativeX: 0.13, relativeY: 0.20, scale: 1.0, opacity: 0.88, isVisible: true),
                 ControlLayoutItem(controlID: .l1, relativeX: 0.13, relativeY: 0.34, scale: 1.0, opacity: 0.88, isVisible: true),
+                ControlLayoutItem(controlID: .l3, relativeX: 0.28, relativeY: 0.38, scale: 0.95, opacity: 0.84, isVisible: true),
                 ControlLayoutItem(controlID: .r2, relativeX: 0.87, relativeY: 0.20, scale: 1.0, opacity: 0.88, isVisible: true),
                 ControlLayoutItem(controlID: .r1, relativeX: 0.87, relativeY: 0.34, scale: 1.0, opacity: 0.88, isVisible: true),
+                ControlLayoutItem(controlID: .r3, relativeX: 0.72, relativeY: 0.38, scale: 0.95, opacity: 0.84, isVisible: true),
                 ControlLayoutItem(controlID: .dpad, relativeX: 0.14, relativeY: 0.68, scale: 1.0, opacity: 0.90, isVisible: true),
                 ControlLayoutItem(controlID: .leftStick, relativeX: 0.32, relativeY: 0.72, scale: 0.96, opacity: 0.90, isVisible: true),
                 ControlLayoutItem(controlID: .rightStick, relativeX: 0.68, relativeY: 0.72, scale: 0.94, opacity: 0.86, isVisible: true),
@@ -308,8 +333,10 @@ final class LayoutStore: ObservableObject {
             return [
                 ControlLayoutItem(controlID: .l2, relativeX: 0.12, relativeY: 0.20, scale: 1.0, opacity: 0.82, isVisible: true),
                 ControlLayoutItem(controlID: .l1, relativeX: 0.12, relativeY: 0.34, scale: 1.12, opacity: 0.92, isVisible: true),
+                ControlLayoutItem(controlID: .l3, relativeX: 0.26, relativeY: 0.38, scale: 0.88, opacity: 0.78, isVisible: true),
                 ControlLayoutItem(controlID: .r2, relativeX: 0.88, relativeY: 0.20, scale: 1.16, opacity: 0.94, isVisible: true),
                 ControlLayoutItem(controlID: .r1, relativeX: 0.88, relativeY: 0.34, scale: 1.12, opacity: 0.92, isVisible: true),
+                ControlLayoutItem(controlID: .r3, relativeX: 0.74, relativeY: 0.38, scale: 0.88, opacity: 0.78, isVisible: true),
                 ControlLayoutItem(controlID: .dpad, relativeX: 0.10, relativeY: 0.48, scale: 0.72, opacity: 0.55, isVisible: false),
                 ControlLayoutItem(controlID: .leftStick, relativeX: 0.18, relativeY: 0.70, scale: 1.24, opacity: 0.92, isVisible: true),
                 ControlLayoutItem(controlID: .rightStick, relativeX: 0.68, relativeY: 0.80, scale: 0.78, opacity: 0.70, isVisible: true),
@@ -319,12 +346,14 @@ final class LayoutStore: ObservableObject {
             ]
 
         case .shooter:
-            // Prominent dual sticks + triggers L2/R2 scaled up for ADS/fire.
+            // Prominent dual sticks + triggers L2/R2 + accessible L3 (sprint) & R3 (melee).
             return [
                 ControlLayoutItem(controlID: .l2, relativeX: 0.13, relativeY: 0.21, scale: 1.22, opacity: 0.95, isVisible: true),
                 ControlLayoutItem(controlID: .l1, relativeX: 0.13, relativeY: 0.36, scale: 1.0, opacity: 0.88, isVisible: true),
+                ControlLayoutItem(controlID: .l3, relativeX: 0.28, relativeY: 0.42, scale: 1.05, opacity: 0.90, isVisible: true),
                 ControlLayoutItem(controlID: .r2, relativeX: 0.87, relativeY: 0.21, scale: 1.22, opacity: 0.95, isVisible: true),
                 ControlLayoutItem(controlID: .r1, relativeX: 0.87, relativeY: 0.36, scale: 1.0, opacity: 0.88, isVisible: true),
+                ControlLayoutItem(controlID: .r3, relativeX: 0.72, relativeY: 0.42, scale: 1.05, opacity: 0.90, isVisible: true),
                 ControlLayoutItem(controlID: .dpad, relativeX: 0.33, relativeY: 0.82, scale: 0.72, opacity: 0.72, isVisible: true),
                 ControlLayoutItem(controlID: .leftStick, relativeX: 0.16, relativeY: 0.70, scale: 1.16, opacity: 0.92, isVisible: true),
                 ControlLayoutItem(controlID: .rightStick, relativeX: 0.74, relativeY: 0.74, scale: 1.18, opacity: 0.92, isVisible: true),
